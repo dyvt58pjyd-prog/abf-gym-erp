@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+
+# next.js build output
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# local env files (never commit secrets)
+.env
+.env.*
+!.env.example
+
+# local SQLite database (dev only)
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# logs and OS files
+*.log
+.DS_Store
+npm-debug.log*
+
+# tool state and local screenshots
+.freebuff/
+preview-*.png

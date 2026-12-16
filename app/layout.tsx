@@ -1,0 +1,24 @@
+import type { Metadata, Viewport } from "next";
+
+export const metadata: Metadata = {
+  title: "REDLINE — Gym ERP",
+  description: "Gym management: members, plans, payments, attendance, training, store and insights.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: "#e50914",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <head>
+        <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+        <link rel="stylesheet" href="/styles.css" />
+      </head>
+      <body>{children}</body>
+    </html>
+  );
+}

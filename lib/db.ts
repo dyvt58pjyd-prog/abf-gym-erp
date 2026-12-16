@@ -1,0 +1,403 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { createClient, type Client, type InValue } from "@libsql/client";
+import { hashPassword, randomToken } from "./crypto";
+
+declare global {
+  var __redlineClient: Client | undefined;
+  var __redlineReady: Promise<void> | undefined;
+}
+
+function client(): Client {
+  if (!globalThis.__redlineClient) {
+    const url = process.env.TURSO_DATABASE_URL || "";
+    if (url) {
+      globalThis.__redlineClient = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN || undefined });
+    } else {
+      if (process.env.VERCEL) {
+        throw new Error("Database is not set up. Add Turso storage to the Vercel project so TURSO_DATABASE_URL is set.");
+      }
+      mkdirSync(join(process.cwd(), "data"), { recursive: true });
+      globalThis.__redlineClient = createClient({ url: "file:data/redline.db" });
+    }
+  }
+  return globalThis.__redlineClient;
+}
+
+/* ------------------------------ dates ------------------------------ */
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export function dateStr(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export function todayStr(): string {
+  return dateStr(new Date());
+}
+
+export function addMonths(date: string, months: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const first = new Date(y, m - 1 + months, 1);
+  const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  first.setDate(Math.min(d, lastDay));
+  return dateStr(first);
+}
+
+export function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return dateStr(new Date(y, m - 1, d + days));
+}
+
+export function daysBetween(a: string, b: string): number {
+  const [ay, am, ad] = a.split("-").map(Number);
+  const [by, bm, bd] = b.split("-").map(Number);
+  return Math.round((Date.UTC(by, bm - 1, bd) - Date.UTC(ay, am - 1, ad)) / 86400000);
+}
+
+/* ------------------------------ client ------------------------------ */
+
+function norm(args: unknown[]): InValue[] {
+  return args.map((a) => {
+    if (a === undefined || a === null) return null;
+    if (typeof a === "boolean") return a ? 1 : 0;
+    return a as InValue;
+  });
+}
+
+function rowsToObjects(res: { columns: string[]; rows: any[] }): Record<string, any>[] {
+  const cols = res.columns;
+  return res.rows.map((row) => {
+    const obj: Record<string, any> = {};
+    for (const col of cols) obj[col] = row[col];
+    return obj;
+  });
+}
+
+export async function all<T = Record<string, any>>(sql: string, args: unknown[] = []): Promise<T[]> {
+  const res = await client().execute({ sql, args: norm(args) });
+  return rowsToObjects(res as any) as T[];
+}
+
+export async function one<T = Record<string, any>>(sql: string, args: unknown[] = []): Promise<T | undefined> {
+  const rows = await all<T>(sql, args);
+  return rows[0];
+}
+
+export async function run(sql: string, args: unknown[] = []): Promise<{ id: number; changes: number }> {
+  const res = await client().execute({ sql, args: norm(args) });
+  return { id: Number((res as any).lastInsertRowid ?? 0), changes: Number((res as any).rowsAffected ?? 0) };
+}
+
+/* ------------------------------ schema ------------------------------ */
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')`,
+  `CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'reception',
+    member_id INTEGER,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    duration_months INTEGER NOT NULL,
+    price REAL NOT NULL,
+    description TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    email TEXT DEFAULT '',
+    gender TEXT DEFAULT '',
+    plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL,
+    start_date TEXT NOT NULL,
+    expiry_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    notes TEXT DEFAULT '',
+    referred_by TEXT DEFAULT '',
+    qr_token TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_no TEXT NOT NULL,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    amount REAL NOT NULL,
+    method TEXT NOT NULL DEFAULT 'Cash',
+    date TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    check_in TEXT NOT NULL,
+    check_out TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS trainers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone TEXT DEFAULT '',
+    specialty TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    trainer_id INTEGER REFERENCES trainers(id) ON DELETE SET NULL,
+    day_of_week INTEGER NOT NULL DEFAULT 1,
+    time TEXT NOT NULL DEFAULT '07:00',
+    capacity INTEGER NOT NULL DEFAULT 15,
+    active INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS bookings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS pt_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    trainer_id INTEGER REFERENCES trainers(id) ON DELETE SET NULL,
+    date TEXT NOT NULL,
+    time TEXT NOT NULL DEFAULT '07:00',
+    fee REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    notes TEXT DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS workout_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    goal TEXT DEFAULT 'general_fitness',
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS diet_plans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    goal TEXT DEFAULT 'general_fitness',
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS products (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    category TEXT DEFAULT '',
+    price REAL NOT NULL DEFAULT 0,
+    stock INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS sales (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    member_id INTEGER,
+    qty INTEGER NOT NULL DEFAULT 1,
+    unit_price REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    method TEXT NOT NULL DEFAULT 'Cash',
+    date TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS announcements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+];
+
+/* ------------------------------- seed ------------------------------- */
+
+async function nextInvoiceNo(): Promise<string> {
+  const row = await one<{ n: number }>("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM payments");
+  return `INV-${String(row?.n ?? 1).padStart(4, "0")}`;
+}
+
+async function seed() {
+  const defaults: Record<string, string> = {
+    gym_name: "Sudarshan Fitness",
+    tagline: "Khamgaon",
+    address: "Khamgaon, Maharashtra",
+    phone: "+91 98765 43210",
+    email: "admin@sudarshanfitness.de",
+  };
+  for (const [k, v] of Object.entries(defaults)) {
+    await run("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", [k, v]);
+  }
+
+  const users = await one<{ n: number }>("SELECT COUNT(*) AS n FROM users");
+  if (Number(users?.n ?? 0) === 0) {
+    const pw = hashPassword(process.env.OWNER_PASSWORD || "redline123");
+    await run("INSERT INTO users (username, password_hash, name, role, active) VALUES (?, ?, ?, 'owner', 1)", [
+      "owner",
+      pw,
+      "Gym Owner",
+    ]);
+  }
+
+  const planCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM plans");
+  if (Number(planCount?.n ?? 0) === 0) {
+    const insert = (name: string, months: number, price: number, description: string) =>
+      run("INSERT INTO plans (name, duration_months, price, description, active) VALUES (?, ?, ?, ?, 1)", [
+        name,
+        months,
+        price,
+        description,
+      ]);
+    await insert("Monthly", 1, 1500, "Full gym access for one month. The easy way to start.");
+    await insert("Quarterly", 3, 4000, "Three months of full access. Save ₹500.");
+    await insert("Half Yearly", 6, 7500, "Six months of full access at a lower monthly rate.");
+    await insert("Annual", 12, 13000, "Best value. A full year of unlimited gym access.");
+  }
+
+  const memberCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM members");
+  if (Number(memberCount?.n ?? 0) === 0) {
+    const plans = await all<any>("SELECT * FROM plans ORDER BY duration_months ASC");
+    const byName = (name: string) => plans.find((p) => p.name === name) || plans[0];
+    const t = todayStr();
+
+    const addMember = async (
+      name: string,
+      phone: string,
+      email: string,
+      gender: string,
+      planName: string,
+      start: string,
+      method: string,
+      referredBy = "",
+    ) => {
+      const plan = byName(planName);
+      const expiry = addMonths(start, Number(plan.duration_months));
+      const token = randomToken(12);
+      const res = await run(
+        `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', '', ?, ?)`,
+        [name, phone, email, gender, plan.id, start, expiry, referredBy, token],
+      );
+      await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
+        await nextInvoiceNo(),
+        res.id,
+        plan.price,
+        method,
+        start,
+        `New membership — ${plan.name}`,
+      ]);
+      return res.id;
+    };
+
+    const aarav = await addMember("Aarav Sharma", "98200 11223", "aarav@example.com", "Male", "Monthly", addDays(t, -21), "UPI");
+    const priya = await addMember("Priya Nair", "98111 44556", "priya@example.com", "Female", "Quarterly", addDays(t, -82), "UPI", "Aarav Sharma");
+    const rohan = await addMember("Rohan Mehta", "98333 77889", "rohan@example.com", "Male", "Annual", addDays(t, -30), "Card");
+    await addMember("Sneha Kulkarni", "98444 22334", "sneha@example.com", "Female", "Half Yearly", addDays(t, -5), "UPI");
+    await addMember("Vikram Singh", "98555 66778", "vikram@example.com", "Male", "Monthly", addDays(t, -40), "Cash");
+    const ananya = await addMember("Ananya Desai", "98666 33445", "ananya@example.com", "Female", "Monthly", addDays(t, -27), "Cash", "Priya Nair");
+    await addMember("Kabir Khan", "98777 88990", "kabir@example.com", "Male", "Quarterly", addDays(t, -100), "Cash");
+
+    const att = (memberId: number, checkIn: string, checkOut: string | null) =>
+      run("INSERT INTO attendance (member_id, date, check_in, check_out) VALUES (?, ?, ?, ?)", [memberId, t, checkIn, checkOut]);
+    await att(aarav, "06:10", "07:25");
+    await att(priya, "06:55", "08:05");
+    await att(ananya, "07:30", null);
+    await att(rohan, "08:10", null);
+
+    await run("INSERT INTO workout_plans (member_id, title, goal, content) VALUES (?, ?, ?, ?)", [
+      aarav,
+      "3-Day General Fitness",
+      "general_fitness",
+      "Plan for: Aarav Sharma\nGoal: General Fitness\n\nDAY 1 — FULL BODY\n• Squat — 3 x 12\n• Push-ups — 3 x 12\n• Lat pulldown — 3 x 12\n• Plank — 3 x 30 sec\n\nDAY 2 — CARDIO\n• 20–30 min brisk walk or cycle\n\nDAY 3 — REST\n• 10 min stretching",
+    ]);
+    await run("INSERT INTO diet_plans (member_id, title, goal, content) VALUES (?, ?, ?, ?)", [
+      aarav,
+      "Balanced Daily Meal Plan (approx. 2000 kcal)",
+      "general_fitness",
+      "Plan for: Aarav Sharma\nGoal: General Fitness\n\nBREAKFAST\n• Poha or oats — 1 bowl\n• 1 egg or 50 g paneer\n\nLUNCH\n• 2 roti + dal + sabzi + salad + curd\n\nDINNER\n• 2 roti + paneer or chicken sabzi\n\nRULES\n• Drink 2.5 litres water\n• Walk 20 minutes daily",
+    ]);
+  }
+
+  const trainerCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM trainers");
+  if (Number(trainerCount?.n ?? 0) === 0) {
+    const t1 = await run("INSERT INTO trainers (name, phone, specialty, active) VALUES (?, ?, ?, 1)", [
+      "Rahul Deshmukh",
+      "98220 11001",
+      "Strength & Conditioning",
+    ]);
+    const t2 = await run("INSERT INTO trainers (name, phone, specialty, active) VALUES (?, ?, ?, 1)", [
+      "Sneha Patil",
+      "98220 11002",
+      "Yoga & Mobility",
+    ]);
+    const t3 = await run("INSERT INTO trainers (name, phone, specialty, active) VALUES (?, ?, ?, 1)", [
+      "Amit Wankhede",
+      "98220 11003",
+      "HIIT & CrossFit",
+    ]);
+    const cls = (name: string, trainer: number, day: number, time: string, cap: number) =>
+      run("INSERT INTO classes (name, trainer_id, day_of_week, time, capacity, active) VALUES (?, ?, ?, ?, ?, 1)", [
+        name,
+        trainer,
+        day,
+        time,
+        cap,
+      ]);
+    await cls("Morning HIIT", t3.id, 1, "06:30", 15);
+    await cls("Strength Basics", t1.id, 2, "07:00", 12);
+    await cls("Power Yoga", t2.id, 3, "18:30", 20);
+    await cls("Evening CrossFit", t3.id, 4, "19:00", 15);
+    await cls("Weekend Mobility", t2.id, 6, "08:00", 20);
+  }
+
+  const productCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM products");
+  if (Number(productCount?.n ?? 0) === 0) {
+    const prod = (name: string, category: string, price: number, stock: number) =>
+      run("INSERT INTO products (name, category, price, stock, active) VALUES (?, ?, ?, ?, 1)", [name, category, price, stock]);
+    await prod("Whey Protein 1kg", "Supplements", 3200, 12);
+    await prod("Pre-Workout 300g", "Supplements", 1800, 8);
+    await prod("BCAA 250g", "Supplements", 1500, 5);
+    await prod("Shaker Bottle", "Accessories", 350, 25);
+  }
+
+  const annCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM announcements");
+  if (Number(annCount?.n ?? 0) === 0) {
+    await run("INSERT INTO announcements (title, body, active) VALUES (?, ?, 1)", [
+      "New Morning HIIT batch",
+      "Morning HIIT now starts at 6:30 AM every Monday. Book your slot at the front desk.",
+    ]);
+  }
+}
+
+async function init() {
+  for (const sql of SCHEMA) await run(sql);
+  await seed();
+}
+
+export function initDb(): Promise<void> {
+  if (!globalThis.__redlineReady) {
+    globalThis.__redlineReady = init().catch((e) => {
+      globalThis.__redlineReady = undefined;
+      throw e;
+    });
+  }
+  return globalThis.__redlineReady;
+}

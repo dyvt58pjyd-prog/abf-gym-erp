@@ -1,0 +1,105 @@
+# REDLINE — Gym ERP
+
+A gym management web app for **Sudarshan Fitness, Khamgaon**. Black and red interface.
+Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on your computer and deploys to Vercel.
+
+## Features
+
+- **Login with roles:** owner, reception, trainer, member. Each role sees only its own pages and actions.
+- **Dashboard:** active members, monthly revenue, today's check-ins, expiring memberships, 6-month revenue chart, recent payments, announcements, low-stock warning.
+- **Members:** add, edit, delete, search, filter, renew. Auto expiry date from the plan. QR pass per member.
+- **Plans:** membership plans with price, duration, monthly rate and member count.
+- **Payments:** ledger, manual payments, auto invoice numbers, printable receipts.
+- **Attendance:** manual check-in and check-out, QR pass check-in, live "inside now" count. Expired or frozen members are blocked.
+- **Training:** trainers, weekly classes with capacity and bookings, personal training sessions.
+- **Coaching:** workout plans and diet plans per member. Built-in generator by goal (fat loss, muscle gain, strength, endurance, general fitness).
+- **Store:** products, stock, low-stock warning, sales (member or walk-in), stock auto-reduces.
+- **Insights (owner):** 12-month revenue, 7-day check-ins, active members by plan, payment methods, top members by revenue.
+- **Settings (owner):** gym profile, staff accounts, announcements, change password, audit log.
+- **Member login:** members see only their own dashboard, QR pass, payments, attendance and plans.
+
+## Local development
+
+Node.js is recommended. If `node` does not work on your machine, use the Bun runtime that comes with Freebuff.
+
+```bash
+# install
+bun install        # or: npm install
+
+# dev server (uses local SQLite file data/redline.db)
+bun run dev        # or: npm run dev   -> http://localhost:3000
+
+# production build
+bun run build
+bun run start
+```
+
+First run creates `data/redline.db` and seeds demo data: 4 plans, 7 members, trainers, classes, products and one announcement.
+
+**Default owner login:** username `owner`, password `redline123` (or the value of `OWNER_PASSWORD`). Change it in **Settings → Change My Password** right away.
+
+## Environment variables
+
+Copy `.env.example` to `.env.local` for local work. Never commit `.env*` files.
+
+| Variable | Needed for | Notes |
+| --- | --- | --- |
+| `TURSO_DATABASE_URL` | Production | libSQL URL. Empty in local dev → uses `data/redline.db` |
+| `TURSO_AUTH_TOKEN` | Production | Token for the Turso database |
+| `SESSION_SECRET` | Production | Random string used to sign login cookies: `openssl rand -hex 32` |
+| `OWNER_PASSWORD` | Optional | Password for the seeded `owner` account (default `redline123`) |
+
+## Deploy to GitHub
+
+This folder is a clean git repository. It does **not** contain the old PHP code, the Android apps, private PDFs or API keys.
+
+```bash
+git remote add origin https://github.com/<your-username>/<repo-name>.git
+git push -u origin main
+```
+
+Make the repository **private** if you want to keep the code closed.
+
+## Deploy to Vercel
+
+Vercel is serverless: it cannot keep a SQLite file on disk, cannot run the old PHP app, and cannot run the WhatsApp/biometric services. This app stores data in **Turso** (libSQL, SQLite-compatible) instead.
+
+1. Push the repo to GitHub (above).
+2. In Vercel, click **Add New → Project** and import the repo. Framework is detected as Next.js. Do not deploy yet.
+3. In the project, open **Storage → Create Database → Turso** (Marketplace). Create a free database. Vercel adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to the project automatically.
+4. In **Settings → Environment Variables**, add `SESSION_SECRET` (random 32+ byte string) and optionally `OWNER_PASSWORD`.
+5. Click **Deploy** (or **Redeploy**). The first request creates the tables and seeds the owner account and demo data.
+6. Open the site, sign in as `owner`, and change the password in Settings.
+
+Local file database and Turso use the same SQL. No migration step is needed for the first deploy.
+
+## Project structure
+
+```
+app/
+  layout.tsx              page shell + styles
+  page.tsx                mounts the app
+  api/[...path]/route.ts  sends all /api/* requests to lib/api.ts
+lib/
+  api.ts                  all API routes and roles checks
+  auth.ts                 session cookie signing, capabilities
+  crypto.ts               password hashing (scrypt), tokens
+  db.ts                   libSQL client, schema, seed data, date helpers
+  templates.ts            workout and diet plan generator
+public/
+  app.js                  single-page front-end
+  styles.css              black and red theme
+  favicon.svg
+data/                     local SQLite DB (gitignored)
+```
+
+## Not included
+
+These parts of the old PHP system need external services or hardware and were left out:
+
+- WhatsApp bot / bulk campaigns (needs a running WhatsApp Web service)
+- Biometric machine sync (`iclock` devices) and face-ID login
+- Google/Apple wallet passes (need Wallet issuer accounts)
+- Android apps (`android_native`, `android_twa`) and 3D views
+- SMS/email sending
+- Multi-branch support
