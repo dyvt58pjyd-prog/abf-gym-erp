@@ -2008,7 +2008,7 @@
       state.caps.manage_members && m.status === "frozen"
         ? btn(`data-unfreeze="${m.id}"`, ic.play, "Unfreeze")
         : "",
-      state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm" data-renew="${m.id}">${ic.money} Renew</button>` : "",
+      state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm member-action-btn" data-renew="${m.id}">${ic.money} Renew</button>` : "",
       state.caps.manage_members
         ? btn(`data-edit="${m.id}"`, ic.edit, "Edit") + (labeled
             ? `<button class="btn btn-ghost btn-sm member-action-btn danger" data-del="${m.id}">${ic.trash} <span>Delete</span></button>`
@@ -2052,7 +2052,7 @@
       <thead><tr><th>Member</th><th>Plan</th><th>Started</th><th>Expires</th><th>Status</th><th class="ta-right">Actions</th></tr></thead>
       <tbody>${members
         .map((m) => {
-          const actions = memberActionsHtml(m);
+          const actions = memberActionsHtml(m, true);
           return `<tr>
             <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad" title="${esc(m.waiver_risk_flags || "")}">⚠ High risk</span>` : ""}</div><div class="cell-sub">${m.member_code ? `<strong>${esc(m.member_code)}</strong> · ` : ""}${esc(m.phone)}${m.city ? " · " + esc(m.city) : ""}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
             <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>

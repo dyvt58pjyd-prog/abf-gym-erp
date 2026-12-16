@@ -1224,3 +1224,9 @@ button, a, .icon-btn { touch-action: manipulation; }
 .member-card-meta strong { color: var(--text, #f3f4f6); }
 .member-card-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line, #2a2a33); }
 .member-card-actions .icon-btn, .member-card-actions .btn { min-width: 36px; min-height: 36px; }
+
+/* ------------------------------ compact named action buttons ------------------------------ */
+.row-actions { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: 360px; margin-left: auto; }
+.member-action-btn { padding: 4px 8px !important; font-size: 11.5px !important; min-height: 28px !important; gap: 4px; display: inline-flex; align-items: center; }
+.member-action-btn svg { width: 13px; height: 13px; flex-shrink: 0; }
+.member-action-btn.danger { color: #ff6b74; }
