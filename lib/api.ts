@@ -103,6 +103,17 @@ async function memberRows(whereSql = "", args: unknown[] = []) {
 
 const getMember = async (id: number) => (await memberRows("WHERE m.id = ?", [id]))[0];
 
+async function applyCoupon(rawCode: unknown, price: number): Promise<{ discount: number; coupon: any | null; error?: string }> {
+  const code = String(rawCode || "").trim().toUpperCase();
+  if (!code) return { discount: 0, coupon: null };
+  const c = await one<any>("SELECT * FROM coupons WHERE upper(code) = ?", [code]);
+  if (!c || !c.active) return { discount: 0, coupon: null, error: "Discount code is not valid." };
+  if (c.expires_on && c.expires_on < todayStr()) return { discount: 0, coupon: null, error: "Discount code has expired." };
+  const raw = c.type === "percent" ? (price * Number(c.value)) / 100 : Number(c.value);
+  const discount = Math.max(0, Math.min(price, Math.round(raw)));
+  return { discount, coupon: c };
+}
+
 /* ------------------------------- login ------------------------------- */
 
 const loginAttempts = new Map<string, { count: number; until: number }>();
@@ -462,6 +473,81 @@ async function handleInner(req: NextRequest): Promise<Response> {
     }
   }
 
+  /* =============================== COUPONS ============================ */
+  if (method === "GET" && path === "/coupons") {
+    if (!caps.manage_plans && !caps.manage_payments) return forbidden();
+    return json(await all<any>("SELECT * FROM coupons ORDER BY id DESC"));
+  }
+  if (method === "POST" && path === "/coupons/validate") {
+    if (!caps.manage_members && !caps.manage_payments) return forbidden();
+    const b = await body(req);
+    const price = Number(b.price);
+    if (!(price >= 0)) return err("Price must be 0 or more.");
+    const res = await applyCoupon(b.code, price);
+    if (res.error) return err(res.error);
+    if (!res.coupon) return err("Enter a discount code.");
+    return json({
+      code: res.coupon.code,
+      type: res.coupon.type,
+      value: res.coupon.value,
+      discount: res.discount,
+      total: price - res.discount,
+    });
+  }
+  if (method === "POST" && path === "/coupons") {
+    if (!caps.manage_plans) return forbidden();
+    const b = await body(req);
+    const code = String(b.code || "").trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,20}$/.test(code)) return err("Code must be 3 to 20 characters: letters, numbers, dash or underscore.");
+    const type = b.type === "flat" ? "flat" : "percent";
+    const value = Number(b.value);
+    if (!(value > 0)) return err("Discount value must be more than 0.");
+    if (type === "percent" && value > 100) return err("Percent discount cannot be more than 100.");
+    if (type === "flat" && value > 100000) return err("Flat discount is too large.");
+    const expires = b.expires_on ? String(b.expires_on) : "";
+    if (expires && !isDate(expires)) return err("Enter a valid expiry date or leave it empty.");
+    const dup = await one<{ id: number }>("SELECT id FROM coupons WHERE upper(code) = ?", [code]);
+    if (dup) return err("That code already exists.");
+    const res = await run("INSERT INTO coupons (code, type, value, active, expires_on) VALUES (?, ?, ?, ?, ?)", [
+      code,
+      type,
+      value,
+      b.active === false ? 0 : 1,
+      expires,
+    ]);
+    await audit(user, "coupon", `Created discount code ${code}`);
+    return json({ id: res.id }, 201);
+  }
+  const couponMatch = path.match(/^\/coupons\/(\d+)$/);
+  if (couponMatch) {
+    if (!caps.manage_plans) return forbidden();
+    const id = Number(couponMatch[1]);
+    const row = await one<any>("SELECT * FROM coupons WHERE id = ?", [id]);
+    if (!row) return notFound();
+    if (method === "PUT") {
+      const b = await body(req);
+      const type = b.type === "flat" ? "flat" : b.type === "percent" ? "percent" : row.type;
+      const value = b.value !== undefined ? Number(b.value) : Number(row.value);
+      if (!(value > 0)) return err("Discount value must be more than 0.");
+      if (type === "percent" && value > 100) return err("Percent discount cannot be more than 100.");
+      const expires = b.expires_on !== undefined ? String(b.expires_on || "") : row.expires_on;
+      if (expires && !isDate(expires)) return err("Enter a valid expiry date or leave it empty.");
+      await run("UPDATE coupons SET type = ?, value = ?, active = ?, expires_on = ? WHERE id = ?", [
+        type,
+        value,
+        b.active !== undefined ? (b.active ? 1 : 0) : row.active,
+        expires,
+        id,
+      ]);
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await run("DELETE FROM coupons WHERE id = ?", [id]);
+      await audit(user, "coupon", `Deleted discount code ${row.code}`);
+      return json({ ok: true });
+    }
+  }
+
   /* =============================== MEMBERS ============================= */
   if (method === "GET" && path === "/members") {
     const search = (url.searchParams.get("search") || "").trim().toLowerCase();
@@ -632,12 +718,15 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const start = isDate(b.start_date) ? b.start_date : todayStr();
     const expiry = addMonths(start, Number(plan.duration_months));
     const height = numOrNull(b.height_cm);
+    const coupon = await applyCoupon(b.coupon_code, Number(plan.price));
+    if (coupon.error) return err(coupon.error);
+    const finalPrice = Number(plan.price) - coupon.discount;
     let balance = 0;
     let paid = 0;
     if (b.record_payment !== false) {
-      paid = b.amount_paid === undefined || b.amount_paid === null || b.amount_paid === "" ? Number(plan.price) : Number(b.amount_paid);
+      paid = b.amount_paid === undefined || b.amount_paid === null || b.amount_paid === "" ? finalPrice : Number(b.amount_paid);
       if (!(paid >= 0) || !Number.isFinite(paid)) return err("Amount paid must be 0 or more.");
-      balance = Math.max(0, Number(plan.price) - paid);
+      balance = Math.max(0, finalPrice - paid);
     }
     const res = await run(
       `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm)
@@ -664,10 +753,11 @@ async function handleInner(req: NextRequest): Promise<Response> {
         paid,
         pickMethod(b.payment_method),
         start,
-        `New membership — ${plan.name}`,
+        `New membership — ${plan.name}${coupon.discount > 0 ? ` · ${coupon.coupon.code} (−₹${coupon.discount})` : ""}`,
       ]);
     }
-    await audit(user, "member", `Added member ${name} on ${plan.name}${balance > 0 ? ` (balance ₹${balance})` : ""}`);
+    if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
+    await audit(user, "member", `Added member ${name} on ${plan.name}${balance > 0 ? ` (balance ₹${balance})` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
     return json(await getMember(res.id), 201);
   }
 
@@ -757,10 +847,13 @@ async function handleInner(req: NextRequest): Promise<Response> {
     else start = t;
     const expiry = addMonths(start, Number(plan.duration_months));
     const invoice = await nextInvoice();
+    const coupon = await applyCoupon(b.coupon_code, Number(plan.price));
+    if (coupon.error) return err(coupon.error);
+    const finalPrice = Number(plan.price) - coupon.discount;
     const paid =
-      b.amount_paid === undefined || b.amount_paid === null || b.amount_paid === "" ? Number(plan.price) : Number(b.amount_paid);
+      b.amount_paid === undefined || b.amount_paid === null || b.amount_paid === "" ? finalPrice : Number(b.amount_paid);
     if (!(paid >= 0) || !Number.isFinite(paid)) return err("Amount paid must be 0 or more.");
-    const extraDue = Math.max(0, Number(plan.price) - paid);
+    const extraDue = Math.max(0, finalPrice - paid);
     await run("UPDATE members SET plan_id = ?, start_date = ?, expiry_date = ?, status = 'active', balance = COALESCE(balance, 0) + ? WHERE id = ?", [
       plan.id,
       start,
@@ -775,10 +868,11 @@ async function handleInner(req: NextRequest): Promise<Response> {
         paid,
         pickMethod(b.method),
         t,
-        String(b.note || "").trim() || `Renewal — ${plan.name}`,
+        String(b.note || "").trim() || `Renewal — ${plan.name}${coupon.discount > 0 ? ` · ${coupon.coupon.code} (−₹${coupon.discount})` : ""}`,
       ]);
     }
-    await audit(user, "member", `Renewed ${member.name} on ${plan.name} (${invoice})${extraDue > 0 ? ` · balance ₹${extraDue}` : ""}`);
+    if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
+    await audit(user, "member", `Renewed ${member.name} on ${plan.name} (${invoice})${extraDue > 0 ? ` · balance ₹${extraDue}` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
     return json({ member: await getMember(id), invoice_no: invoice, balance: Number(member.balance || 0) + extraDue });
   }
 
@@ -912,7 +1006,6 @@ async function handleInner(req: NextRequest): Promise<Response> {
 
   /* =============================== TRAINING =========================== */
   if (method === "GET" && path === "/trainers") {
-    if (isMember) return forbidden();
     return json(await all<any>("SELECT * FROM trainers ORDER BY id ASC"));
   }
   if (method === "POST" && path === "/trainers") {
@@ -955,8 +1048,18 @@ async function handleInner(req: NextRequest): Promise<Response> {
   }
 
   if (method === "GET" && path === "/classes") {
-    if (isMember) return forbidden();
     const t = todayStr();
+    if (isMember) {
+      const rows = await all<any>(
+        `SELECT c.*, tr.name AS trainer_name,
+           (SELECT COUNT(*) FROM bookings b WHERE b.class_id = c.id AND b.date = ?) AS booked_today,
+           (SELECT COUNT(*) FROM bookings b WHERE b.class_id = c.id AND b.date = ? AND b.member_id = ?) AS my_booked
+         FROM classes c LEFT JOIN trainers tr ON tr.id = c.trainer_id
+         WHERE c.active = 1 ORDER BY c.day_of_week ASC, c.time ASC`,
+        [t, t, user.member_id || 0],
+      );
+      return json(rows);
+    }
     const rows = await all<any>(
       `SELECT c.*, tr.name AS trainer_name,
          (SELECT COUNT(*) FROM bookings b WHERE b.class_id = c.id AND b.date = ?) AS booked_today
@@ -1020,14 +1123,22 @@ async function handleInner(req: NextRequest): Promise<Response> {
   }
   const bookMatch = path.match(/^\/classes\/(\d+)\/book$/);
   if (bookMatch && method === "POST") {
-    if (!caps.manage_training) return forbidden();
     const classId = Number(bookMatch[1]);
     const cls = await one<any>("SELECT * FROM classes WHERE id = ?", [classId]);
     if (!cls) return notFound();
     if (!cls.active) return err("This class is not active.");
     const b = await body(req);
-    const member = await getMember(Number(b.member_id));
-    if (!member) return err("Select a valid member.");
+    let member: any;
+    if (isMember) {
+      if (!user.member_id) return err("Your login is not linked to a member.");
+      member = await getMember(user.member_id);
+      if (!member) return err("Your member record was not found.");
+      if (member.eff_status !== "active") return err("Your membership is not active. Renew it to book classes.");
+    } else {
+      if (!caps.manage_training) return forbidden();
+      member = await getMember(Number(b.member_id));
+      if (!member) return err("Select a valid member.");
+    }
     const date = isDate(b.date) ? b.date : todayStr();
     const booked = Number(
       (await one<{ n: number }>("SELECT COUNT(*) AS n FROM bookings WHERE class_id = ? AND date = ?", [classId, date]))?.n ?? 0,
@@ -1045,7 +1156,15 @@ async function handleInner(req: NextRequest): Promise<Response> {
   }
 
   if (method === "GET" && path === "/bookings") {
-    if (isMember) return forbidden();
+    if (isMember) {
+      const mine = await all<any>(
+        `SELECT b.*, c.name AS class_name, c.time, c.day_of_week, tr.name AS trainer_name
+         FROM bookings b JOIN classes c ON c.id = b.class_id LEFT JOIN trainers tr ON tr.id = c.trainer_id
+         WHERE b.member_id = ? ORDER BY b.date DESC, b.id DESC LIMIT 30`,
+        [user.member_id || 0],
+      );
+      return json({ date: todayStr(), bookings: mine, mine: true });
+    }
     const date = isDate(url.searchParams.get("date")) ? (url.searchParams.get("date") as string) : todayStr();
     const rows = await all<any>(
       `SELECT b.*, c.name AS class_name, c.time, c.day_of_week, m.name AS member_name, m.phone AS member_phone, tr.name AS trainer_name
@@ -1058,46 +1177,67 @@ async function handleInner(req: NextRequest): Promise<Response> {
   }
   const bookingDelMatch = path.match(/^\/bookings\/(\d+)$/);
   if (bookingDelMatch && method === "DELETE") {
-    if (!caps.manage_training) return forbidden();
-    await run("DELETE FROM bookings WHERE id = ?", [Number(bookingDelMatch[1])]);
+    const row = await one<any>("SELECT * FROM bookings WHERE id = ?", [Number(bookingDelMatch[1])]);
+    if (!row) return notFound();
+    if (isMember) {
+      if (row.member_id !== user.member_id) return forbidden();
+    } else if (!caps.manage_training) return forbidden();
+    await run("DELETE FROM bookings WHERE id = ?", [row.id]);
     return json({ ok: true });
   }
 
   if (method === "GET" && path === "/pt") {
-    if (isMember) return forbidden();
-    const rows = await all<any>(
+    let rows = await all<any>(
       `SELECT pt.*, m.name AS member_name, tr.name AS trainer_name
        FROM pt_sessions pt JOIN members m ON m.id = pt.member_id LEFT JOIN trainers tr ON tr.id = pt.trainer_id
        ORDER BY pt.date DESC, pt.time DESC LIMIT 60`,
     );
+    if (isMember) rows = rows.filter((r) => r.member_id === user.member_id);
     return json(rows);
   }
   if (method === "POST" && path === "/pt") {
-    if (!caps.manage_training) return forbidden();
     const b = await body(req);
-    const member = await getMember(Number(b.member_id));
-    if (!member) return err("Select a valid member.");
+    let member: any;
+    let status = "scheduled";
+    if (isMember) {
+      if (!user.member_id) return err("Your login is not linked to a member.");
+      member = await getMember(user.member_id);
+      if (!member) return err("Your member record was not found.");
+      status = "requested";
+    } else {
+      if (!caps.manage_training) return forbidden();
+      member = await getMember(Number(b.member_id));
+      if (!member) return err("Select a valid member.");
+    }
     const trainer = b.trainer_id ? await one<any>("SELECT * FROM trainers WHERE id = ?", [Number(b.trainer_id)]) : null;
     if (b.trainer_id && !trainer) return err("Select a valid trainer.");
     const date = isDate(b.date) ? b.date : todayStr();
-    const fee = Number(b.fee);
-    if (!(fee >= 0)) return err("Fee must be 0 or more.");
+    const fee = isMember ? 0 : Number(b.fee);
+    if (!isMember && !(fee >= 0)) return err("Fee must be 0 or more.");
     const res = await run(
-      "INSERT INTO pt_sessions (member_id, trainer_id, date, time, fee, status, notes) VALUES (?, ?, ?, ?, ?, 'scheduled', ?)",
-      [member.id, trainer ? trainer.id : null, date, String(b.time || "07:00").slice(0, 5), fee, String(b.notes || "").trim()],
+      "INSERT INTO pt_sessions (member_id, trainer_id, date, time, fee, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [member.id, trainer ? trainer.id : null, date, String(b.time || "07:00").slice(0, 5), fee, status, String(b.notes || "").trim()],
     );
-    await audit(user, "pt", `Scheduled PT for ${member.name} on ${date}`);
+    await audit(user, "pt", `${isMember ? "PT request" : "Scheduled PT"} for ${member.name} on ${date}`);
     return json({ id: res.id }, 201);
   }
   const ptMatch = path.match(/^\/pt\/(\d+)$/);
   if (ptMatch && method === "PUT") {
-    if (!caps.manage_training) return forbidden();
     const id = Number(ptMatch[1]);
     const row = await one<any>("SELECT * FROM pt_sessions WHERE id = ?", [id]);
     if (!row) return notFound();
     const b = await body(req);
-    const status = ["scheduled", "done", "cancelled"].includes(b.status) ? b.status : row.status;
-    await run("UPDATE pt_sessions SET status = ? WHERE id = ?", [status, id]);
+    if (isMember) {
+      if (row.member_id !== user.member_id) return forbidden();
+      if (b.status !== "cancelled") return err("You can only cancel your own request.");
+      await run("UPDATE pt_sessions SET status = 'cancelled' WHERE id = ?", [id]);
+      return json({ ok: true });
+    }
+    if (!caps.manage_training) return forbidden();
+    const status = ["requested", "scheduled", "done", "cancelled"].includes(b.status) ? b.status : row.status;
+    const fee = b.fee !== undefined && b.fee !== null && b.fee !== "" ? Number(b.fee) : row.fee;
+    if (!(fee >= 0)) return err("Fee must be 0 or more.");
+    await run("UPDATE pt_sessions SET status = ?, fee = ? WHERE id = ?", [status, fee, id]);
     await audit(user, "pt", `Marked PT session #${id} as ${status}`);
     return json({ ok: true });
   }
@@ -1381,6 +1521,39 @@ async function handleInner(req: NextRequest): Promise<Response> {
         href: "#/store",
       });
     }
+    if (caps.manage_payments) {
+      const due = await one<{ n: number; total: number }>("SELECT COUNT(*) AS n, COALESCE(SUM(balance), 0) AS total FROM members WHERE balance > 0");
+      if (Number(due?.n ?? 0) > 0) {
+        items.push({
+          kind: "due",
+          title: `${due?.n} member${Number(due?.n) === 1 ? "" : "s"} owe ${fmtInr(Number(due?.total ?? 0))}`,
+          sub: "Collect pending dues",
+          href: "#/payments",
+        });
+      }
+    }
+    if (caps.manage_store || user.role === "store") {
+      const orders = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM orders WHERE status = 'pending'"))?.n ?? 0);
+      if (orders > 0) {
+        items.push({
+          kind: "order",
+          title: `${orders} store order${orders === 1 ? "" : "s"} waiting`,
+          sub: "Fulfill at the counter",
+          href: "#/store",
+        });
+      }
+    }
+    if (caps.manage_training) {
+      const tickets = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM equipment_tickets WHERE status = 'open'"))?.n ?? 0);
+      if (tickets > 0) {
+        items.push({
+          kind: "ticket",
+          title: `${tickets} equipment issue${tickets === 1 ? "" : "s"} open`,
+          sub: "Check the maintenance tickets",
+          href: "#/training",
+        });
+      }
+    }
     return json({ items, count: items.length });
   }
 
@@ -1467,6 +1640,53 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (method === "DELETE") {
       await run("DELETE FROM equipment WHERE id = ?", [id]);
       await audit(user, "equipment", `Deleted equipment ${row.name}`);
+      return json({ ok: true });
+    }
+  }
+
+  /* ========================== EQUIPMENT TICKETS ====================== */
+  if (method === "GET" && path === "/equipment-tickets") {
+    if (isMember) return forbidden();
+    const rows = await all<any>(
+      `SELECT t.*, e.name AS equipment_name FROM equipment_tickets t JOIN equipment e ON e.id = t.equipment_id
+       ORDER BY CASE t.status WHEN 'open' THEN 0 ELSE 1 END, t.id DESC LIMIT 80`,
+    );
+    return json(rows);
+  }
+  if (method === "POST" && path === "/equipment-tickets") {
+    if (!caps.manage_training && !caps.manage_members) return forbidden();
+    const b = await body(req);
+    const eq = await one<any>("SELECT * FROM equipment WHERE id = ?", [Number(b.equipment_id)]);
+    if (!eq) return err("Select a valid equipment item.");
+    const issue = String(b.issue || "").trim();
+    if (!issue) return err("Describe the problem.");
+    const res = await run("INSERT INTO equipment_tickets (equipment_id, issue, reported_by, status) VALUES (?, ?, ?, 'open')", [
+      eq.id,
+      issue,
+      user.name,
+    ]);
+    await audit(user, "equipment", `Reported issue on ${eq.name}: ${issue.slice(0, 120)}`);
+    return json({ id: res.id }, 201);
+  }
+  const ticketMatch = path.match(/^\/equipment-tickets\/(\d+)$/);
+  if (ticketMatch) {
+    if (!caps.manage_training) return forbidden();
+    const id = Number(ticketMatch[1]);
+    const row = await one<any>("SELECT * FROM equipment_tickets WHERE id = ?", [id]);
+    if (!row) return notFound();
+    if (method === "PUT") {
+      const b = await body(req);
+      const status = b.status === "fixed" ? "fixed" : "open";
+      await run("UPDATE equipment_tickets SET status = ?, resolved_at = ? WHERE id = ?", [
+        status,
+        status === "fixed" ? new Date().toISOString() : null,
+        id,
+      ]);
+      await audit(user, "equipment", `Marked equipment ticket #${id} as ${status}`);
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await run("DELETE FROM equipment_tickets WHERE id = ?", [id]);
       return json({ ok: true });
     }
   }

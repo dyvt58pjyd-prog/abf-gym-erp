@@ -321,6 +321,25 @@ const SCHEMA = [
     note TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS coupons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    type TEXT NOT NULL DEFAULT 'percent',
+    value REAL NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    expires_on TEXT DEFAULT '',
+    used_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS equipment_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    equipment_id INTEGER NOT NULL REFERENCES equipment(id) ON DELETE CASCADE,
+    issue TEXT NOT NULL,
+    reported_by TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    resolved_at TEXT
+  )`,
 ];
 
 const MIGRATIONS = [
@@ -612,6 +631,24 @@ async function seed() {
         8,
         60,
         "",
+      ]);
+    }
+  }
+
+  const couponCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM coupons");
+  if (Number(couponCount?.n ?? 0) === 0) {
+    await run("INSERT INTO coupons (code, type, value, active, expires_on) VALUES (?, 'percent', ?, 1, '')", ["ABF10", 10]);
+    await run("INSERT INTO coupons (code, type, value, active, expires_on) VALUES (?, 'flat', ?, 1, '')", ["NEW200", 200]);
+  }
+
+  const ticketCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM equipment_tickets");
+  if (Number(ticketCount?.n ?? 0) === 0) {
+    const eq = await one<{ id: number }>("SELECT id FROM equipment WHERE name = 'Rowing machine' LIMIT 1");
+    if (eq) {
+      await run("INSERT INTO equipment_tickets (equipment_id, issue, reported_by, status) VALUES (?, ?, ?, 'open')", [
+        eq.id,
+        "Belt slips at high speed. Needs a new belt.",
+        "Gym Owner",
       ]);
     }
   }

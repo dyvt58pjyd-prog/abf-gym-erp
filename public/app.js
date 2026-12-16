@@ -398,7 +398,7 @@
     { id: "plans", label: "Plans", icon: ic.tag, roles: ["owner", "reception", "auditor"] },
     { id: "payments", label: "Payments", icon: ic.card, roles: ["owner", "reception", "member", "auditor"] },
     { id: "attendance", label: "Attendance", icon: ic.calendarCheck, roles: ["owner", "reception", "trainer", "member"] },
-    { id: "training", label: "Training", icon: ic.dumbbell, roles: ["owner", "reception", "trainer"] },
+    { id: "training", label: "Training", memberLabel: "Classes & PT", icon: ic.dumbbell, roles: ["owner", "reception", "trainer", "member"] },
     { id: "challenges", label: "Challenges", icon: ic.trophy, roles: ["owner", "reception", "trainer", "member"] },
     { id: "coaching", label: "Coaching", memberLabel: "My Plans", icon: ic.clipboard, roles: ["owner", "reception", "trainer", "member"] },
     { id: "store", label: "Store", icon: ic.cart, roles: ["owner", "reception", "store", "member"] },
@@ -1013,9 +1013,11 @@
     setTopbar("Plans", longDate(), state.caps.manage_plans ? `<button class="btn btn-primary" id="add-plan">${ic.plus} Add Plan</button>` : "");
     const plans = await api("/plans");
     state.plansPage = plans;
+    const canCoupons = !!state.caps.manage_plans || !!state.caps.manage_payments;
+    const coupons = canCoupons ? await api("/coupons").catch(() => []) : [];
     const empty = `<div class="card"><div class="empty-state">${ic.tag}<h3>No plans yet</h3><p>Create a membership plan, such as Monthly or Annual, to start adding members.</p>${state.caps.manage_plans ? `<button class="btn btn-primary" id="empty-add-plan">${ic.plus} Add Plan</button>` : ""}</div></div>`;
 
-    $("#page").innerHTML = plans.length
+    const plansHtml = plans.length
       ? `<div class="plans-grid">${plans
           .map(
             (p) => `<article class="card plan-card ${p.active ? "" : "inactive"}">
@@ -1043,6 +1045,55 @@
           .join("")}</div>`
       : empty;
 
+    const couponsHtml = canCoupons
+      ? `<section class="card" id="coupons-card" style="margin-top:18px">
+          <div class="card-head"><h3 class="card-title">Discount Codes</h3>${state.caps.manage_plans ? `<button class="btn btn-primary btn-sm" id="add-coupon">${ic.plus} Add Code</button>` : ""}</div>
+          ${
+            coupons.length
+              ? `<div class="table-wrap"><table class="table">
+                  <thead><tr><th>Code</th><th>Discount</th><th>Expires</th><th>Used</th><th>Status</th>${state.caps.manage_plans ? `<th class="ta-right"></th>` : ""}</tr></thead>
+                  <tbody>${coupons
+                    .map(
+                      (c) => `<tr>
+                        <td><span class="invoice-no">${esc(c.code)}</span></td>
+                        <td>${c.type === "percent" ? `${esc(c.value)}% off` : `${fmtMoney(c.value)} off`}</td>
+                        <td class="nowrap">${c.expires_on ? fmtDate(c.expires_on) : `<span class="muted">No expiry</span>`}</td>
+                        <td>${c.used_count} time${Number(c.used_count) === 1 ? "" : "s"}</td>
+                        <td>${c.active ? pill("active", "Active") : pill("inactive", "Off")}</td>
+                        ${state.caps.manage_plans ? `<td class="ta-right"><button class="icon-btn danger" data-del-coupon="${c.id}" title="Delete code">${ic.trash}</button></td>` : ""}
+                      </tr>`,
+                    )
+                    .join("")}</tbody>
+                </table></div>`
+              : `<div class="empty-mini">No discount codes. Add one and use it when you add or renew a member.</div>`
+          }
+        </section>`
+      : "";
+    $("#page").innerHTML = plansHtml + couponsHtml;
+
+    const addCoupon = $("#add-coupon");
+    if (addCoupon) addCoupon.addEventListener("click", () => openCouponModal());
+    const couponsCard = $("#coupons-card");
+    if (couponsCard) {
+      couponsCard.addEventListener("click", (e) => {
+        const del = e.target.closest("[data-del-coupon]");
+        if (!del) return;
+        const c = coupons.find((x) => x.id === Number(del.dataset.delCoupon));
+        if (!c) return;
+        confirmModal({
+          title: "Delete Discount Code",
+          message: `Delete code <strong>${esc(c.code)}</strong>?`,
+          confirmLabel: "Delete Code",
+          onConfirm: async () => {
+            await api(`/coupons/${c.id}`, { method: "DELETE" });
+            closeModal();
+            toast("Discount code deleted.");
+            await render();
+          },
+        });
+      });
+    }
+
     const addBtn = $("#add-plan") || $("#empty-add-plan");
     if (addBtn) addBtn.addEventListener("click", () => openPlanModal());
     const grid = $(".plans-grid") || $("#page");
@@ -1068,6 +1119,48 @@
             },
           });
         }
+      }
+    });
+  }
+
+  function openCouponModal() {
+    const modal = openModal({
+      title: "Add Discount Code",
+      subtitle: "Use it when you add or renew a member",
+      body: `<form id="coupon-form" class="form">
+        <div class="form-row">
+          <label class="field"><span>Code *</span><input class="input" name="code" required placeholder="e.g. ABF10" maxlength="20" style="text-transform:uppercase" /></label>
+          <label class="field"><span>Type *</span><select class="input select" name="type"><option value="percent">Percent off (%)</option><option value="flat">Flat amount off (₹)</option></select></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Value *</span><input class="input" type="number" name="value" min="1" step="1" required placeholder="10" /></label>
+          <label class="field"><span>Expires on</span><input class="input" type="date" name="expires_on" /></label>
+        </div>
+        <label class="check"><input type="checkbox" name="active" checked /><span>Code is active</span></label>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Add Code</button></div>
+      </form>`,
+    });
+    const form = $("#coupon-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api("/coupons", {
+          method: "POST",
+          body: {
+            code: String(fd.get("code") || "").trim().toUpperCase(),
+            type: String(fd.get("type") || "percent"),
+            value: Number(fd.get("value")),
+            expires_on: String(fd.get("expires_on") || ""),
+            active: fd.get("active") === "on",
+          },
+        });
+        closeModal();
+        toast("Discount code added.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
       }
     });
   }
@@ -1450,7 +1543,8 @@
                 </label>
               </div>
               <label class="field"><span>Amount paid now (₹)</span><input class="input" type="number" name="amount_paid" min="0" step="1" placeholder="Leave empty to pay the full plan price" /></label>
-              <p class="cell-sub">If the member pays less than the plan price, the rest is saved as pending due.</p>`
+              <label class="field"><span>Discount code</span><input class="input" name="coupon_code" placeholder="Optional — e.g. ABF10" style="text-transform:uppercase" /></label>
+              <p class="cell-sub">If the member pays less than the plan price, the rest is saved as pending due. A valid discount code lowers the plan price first.</p>`
         }
         <div class="form-row">
           <label class="field"><span>Height (cm)</span><input class="input" type="number" name="height_cm" min="50" max="250" step="0.1" placeholder="Optional — used for BMI" value="${member?.height_cm ?? ""}" /></label>
@@ -1492,6 +1586,8 @@
         payload.payment_method = String(fd.get("payment_method") || "Cash");
         const paidRaw = String(fd.get("amount_paid") ?? "").trim();
         if (paidRaw !== "") payload.amount_paid = Number(paidRaw);
+        const couponRaw = String(fd.get("coupon_code") || "").trim();
+        if (couponRaw) payload.coupon_code = couponRaw;
       }
       try {
         if (isEdit) await api(`/members/${member.id}`, { method: "PUT", body: payload });
@@ -1543,7 +1639,10 @@
           </label>
           <label class="field"><span>Amount paid now (₹)</span><input class="input" type="number" name="amount_paid" min="0" step="1" placeholder="Leave empty for full price" /></label>
         </div>
-        <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional" /></label>
+        <div class="form-row">
+          <label class="field"><span>Discount code</span><input class="input" name="coupon_code" placeholder="Optional — e.g. ABF10" style="text-transform:uppercase" /></label>
+          <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional" /></label>
+        </div>
         <div class="renew-summary" id="renew-summary"></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
@@ -1582,6 +1681,7 @@
             method: String(fd.get("method") || "Cash"),
             note: String(fd.get("note") || "").trim(),
             amount_paid: String(fd.get("amount_paid") ?? "").trim() === "" ? undefined : Number(fd.get("amount_paid")),
+            coupon_code: String(fd.get("coupon_code") || "").trim() || undefined,
           },
         });
         closeModal();
@@ -2079,17 +2179,192 @@
   }
 
   /* ============================== TRAINING ============================ */
+  async function renderMemberTraining() {
+    setTopbar("Classes & PT", longDate(), `<button class="btn btn-primary" id="request-pt">${ic.plus} Request PT</button>`);
+    const [trainers, classes, bookingsData, pt] = await Promise.all([
+      api("/trainers"),
+      api("/classes"),
+      api("/bookings"),
+      api("/pt"),
+    ]);
+    const activeTrainers = trainers.filter((t) => t.active);
+    const classesTable = classes.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Class</th><th>Trainer</th><th>When</th><th>Slots</th><th class="ta-right"></th></tr></thead>
+          <tbody>${classes
+            .map(
+              (c) => `<tr>
+                <td><div class="cell-name">${esc(c.name)}</div>${Number(c.my_booked) > 0 ? `<div class="cell-sub">Booked for today</div>` : ""}</td>
+                <td>${esc(c.trainer_name || "—")}</td>
+                <td class="nowrap"><span class="chip">${DAYS[c.day_of_week]} · ${esc(c.time)}</span></td>
+                <td><span class="${Number(c.booked_today) >= Number(c.capacity) ? "warn" : ""}">${c.capacity - Number(c.booked_today)} left today</span></td>
+                <td class="ta-right"><button class="btn btn-primary btn-sm" data-m-book="${c.id}">Book</button></td>
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini">No classes scheduled yet.</div>`;
+    const myBookings = bookingsData.bookings.length
+      ? bookingsData.bookings
+          .map(
+            (b) => `<div class="exp-row">
+              <div class="exp-info"><div class="exp-name">${esc(b.class_name)}</div><div class="exp-sub">${fmtDate(b.date)} · ${esc(b.time)}${b.trainer_name ? " · " + esc(b.trainer_name) : ""}</div></div>
+              <button class="btn btn-ghost btn-sm" data-m-cancel-booking="${b.id}">Cancel</button>
+            </div>`,
+          )
+          .join("")
+      : `<div class="empty-mini">No class bookings yet.</div>`;
+    const ptRows = pt.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Trainer</th><th>When</th><th>Status</th><th class="ta-right"></th></tr></thead>
+          <tbody>${pt
+            .map(
+              (s) => `<tr>
+                <td>${esc(s.trainer_name || "Any trainer")}</td>
+                <td class="nowrap">${fmtDate(s.date)} · ${esc(s.time)}</td>
+                <td>${pill(s.status === "done" ? "active" : s.status === "cancelled" ? "inactive" : "frozen", cap(s.status))}</td>
+                <td class="ta-right">${s.status === "requested" || s.status === "scheduled" ? `<button class="btn btn-ghost btn-sm" data-m-cancel-pt="${s.id}">Cancel</button>` : ""}</td>
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini">No PT sessions yet. Tap “Request PT” to ask for a trainer.</div>`;
+    const trainerList = activeTrainers.length
+      ? `<div class="exp-list" style="margin-bottom:14px">${activeTrainers
+          .map(
+            (t) => `<div class="exp-row">${avatar(t.name)}<div class="exp-info"><div class="exp-name">${esc(t.name)}</div><div class="exp-sub">${esc(t.specialty || "Trainer")}${t.phone ? " · " + esc(t.phone) : ""}</div></div></div>`,
+          )
+          .join("")}</div>`
+      : "";
+    $("#page").innerHTML = `<div id="member-training">
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">Class Schedule</h3><span class="chip">Book a slot</span></div>
+        ${classesTable}
+      </section>
+      <section class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3 class="card-title">My Bookings</h3><span class="chip">${bookingsData.bookings.length}</span></div>
+          <div class="exp-list">${myBookings}</div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3 class="card-title">Personal Training</h3><a class="card-link" href="#" id="request-pt-2">Request a session</a></div>
+          ${ptRows}
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">Trainers</h3></div>
+        ${trainerList || `<div class="empty-mini">No trainers yet.</div>`}
+      </section>
+    </div>`;
+
+    const openRequestModal = () => {
+      const modal = openModal({
+        title: "Request Personal Training",
+        subtitle: "Ask for a trainer and a time",
+        body: `<form id="pt-request-form" class="form">
+          <div class="form-row">
+            <label class="field"><span>Trainer</span><select class="input select" name="trainer_id">${options(activeTrainers.map((t) => ({ value: t.id, label: `${t.name}${t.specialty ? " · " + t.specialty : ""}` })), "", "Any trainer")}</select></label>
+            <label class="field"><span>Date *</span><input class="input" type="date" name="date" required value="${todayISO()}" /></label>
+          </div>
+          <div class="form-row">
+            <label class="field"><span>Time *</span><input class="input" type="time" name="time" required value="07:00" /></label>
+            <label class="field"><span>Note</span><input class="input" name="notes" placeholder="Optional — your goal or preferred time" /></label>
+          </div>
+          <p class="cell-sub">The gym will confirm the session and the fee at the front desk.</p>
+          <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Send Request</button></div>
+        </form>`,
+      });
+      const form = $("#pt-request-form", modal);
+      $("[data-cancel]", form).addEventListener("click", closeModal);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        try {
+          await api("/pt", {
+            method: "POST",
+            body: {
+              trainer_id: fd.get("trainer_id") ? Number(fd.get("trainer_id")) : null,
+              date: String(fd.get("date") || ""),
+              time: String(fd.get("time") || "07:00"),
+              notes: String(fd.get("notes") || "").trim(),
+            },
+          });
+          closeModal();
+          toast("PT request sent. The gym will confirm it.");
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    };
+    $("#request-pt").addEventListener("click", openRequestModal);
+    $("#request-pt-2").addEventListener("click", (e) => {
+      e.preventDefault();
+      openRequestModal();
+    });
+    const openBookModalM = (cls) => {
+      const modal = openModal({
+        title: "Book Class",
+        subtitle: `${cls.name} · ${DAYS[cls.day_of_week]} ${cls.time}`,
+        body: `<form id="m-book-form" class="form">
+          <label class="field"><span>Class date *</span><input class="input" type="date" name="date" required value="${todayISO()}" /></label>
+          <p class="cell-sub">${cls.trainer_name ? `Trainer: ${esc(cls.trainer_name)} · ` : ""}Capacity: ${cls.capacity}. Today booked: ${cls.booked_today}.</p>
+          <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Book Slot</button></div>
+        </form>`,
+      });
+      const form = $("#m-book-form", modal);
+      $("[data-cancel]", form).addEventListener("click", closeModal);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        try {
+          await api(`/classes/${cls.id}/book`, { method: "POST", body: { date: String(fd.get("date") || "") } });
+          closeModal();
+          toast("Class booked.");
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    };
+    $("#member-training").addEventListener("click", async (e) => {
+      const book = e.target.closest("[data-m-book]");
+      const cb = e.target.closest("[data-m-cancel-booking]");
+      const cp = e.target.closest("[data-m-cancel-pt]");
+      try {
+        if (book) {
+          const c = classes.find((x) => x.id === Number(book.dataset.mBook));
+          if (c) openBookModalM(c);
+        } else if (cb) {
+          await api(`/bookings/${cb.dataset.mCancelBooking}`, { method: "DELETE" });
+          toast("Booking cancelled.");
+          await render();
+        } else if (cp) {
+          await api(`/pt/${cp.dataset.mCancelPt}`, { method: "PUT", body: { status: "cancelled" } });
+          toast("Session cancelled.");
+          await render();
+        }
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
   async function renderTraining() {
+    if (isMember()) return renderMemberTraining();
     setTopbar("Training", longDate(), "");
     const canManage = !!state.caps.manage_training;
-    const [trainers, classes, bookingsData, pt, members, equipment] = await Promise.all([
+    const [trainers, classes, bookingsData, pt, members, equipment, tickets] = await Promise.all([
       api("/trainers"),
       api("/classes"),
       api("/bookings"),
       api("/pt"),
       api("/members"),
       api("/equipment"),
+      api("/equipment-tickets").catch(() => []),
     ]);
+    state.equipment = equipment;
+    state.tickets = tickets;
 
     const trainersTable = trainers.length
       ? `<div class="table-wrap"><table class="table">
@@ -2147,9 +2422,9 @@
                 <td>${esc(s.trainer_name || "—")}</td>
                 <td class="nowrap">${fmtDate(s.date)} · ${esc(s.time)}</td>
                 <td class="amount-cell">${fmtMoney(s.fee)}</td>
-                <td>${pill(s.status === "done" ? "active" : s.status === "cancelled" ? "inactive" : "frozen", cap(s.status))}</td>
+                <td>${pill(s.status === "done" ? "active" : s.status === "cancelled" ? "inactive" : "frozen", s.status === "requested" ? "Requested" : cap(s.status))}</td>
                 ${canManage
-                  ? `<td class="ta-right"><div class="row-actions">${s.status === "scheduled" ? `<button class="btn btn-ghost btn-sm" data-pt-done="${s.id}">Done</button><button class="icon-btn" data-pt-cancel="${s.id}" title="Cancel session">${ic.close}</button>` : `<span class="muted">—</span>`}</div></td>`
+                  ? `<td class="ta-right"><div class="row-actions">${s.status === "scheduled" ? `<button class="btn btn-ghost btn-sm" data-pt-done="${s.id}">Done</button><button class="icon-btn" data-pt-cancel="${s.id}" title="Cancel session">${ic.close}</button>` : s.status === "requested" ? `<button class="btn btn-primary btn-sm" data-pt-confirm="${s.id}">Confirm</button><button class="icon-btn" data-pt-cancel="${s.id}" title="Cancel request">${ic.close}</button>` : `<span class="muted">—</span>`}</div></td>`
                   : ""}
               </tr>`,
             )
@@ -2168,12 +2443,31 @@
                 <td>${pill(eq.condition === "good" ? "active" : eq.condition === "needs_service" ? "expiring" : "expired", eq.condition === "good" ? "Good" : eq.condition === "needs_service" ? "Needs service" : "Broken")}</td>
                 <td class="nowrap">${eq.purchased_on ? fmtDate(eq.purchased_on) : "—"}</td>
                 <td><span class="muted">${esc(eq.notes || "—")}</span></td>
-                ${canManage ? `<td class="ta-right"><div class="row-actions"><button class="icon-btn" data-edit-eq="${eq.id}" title="Edit equipment" aria-label="Edit equipment">${ic.edit}</button><button class="icon-btn danger" data-del-eq="${eq.id}" title="Delete equipment" aria-label="Delete equipment">${ic.trash}</button></div></td>` : ""}
+                ${canManage ? `<td class="ta-right"><div class="row-actions"><button class="btn btn-ghost btn-sm" data-report-eq="${eq.id}">Report issue</button><button class="icon-btn" data-edit-eq="${eq.id}" title="Edit equipment" aria-label="Edit equipment">${ic.edit}</button><button class="icon-btn danger" data-del-eq="${eq.id}" title="Delete equipment" aria-label="Delete equipment">${ic.trash}</button></div></td>` : ""}
               </tr>`,
             )
             .join("")}</tbody>
         </table></div>`
       : `<div class="empty-mini">No equipment added yet.</div>`;
+
+    const openTickets = tickets.filter((t) => t.status === "open");
+    const ticketsTable = tickets.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Equipment</th><th>Issue</th><th>Reported by</th><th>Raised</th><th>Status</th>${canManage ? `<th class="ta-right">Actions</th>` : ""}</tr></thead>
+          <tbody>${tickets
+            .map(
+              (t) => `<tr>
+                <td><span class="cell-name">${esc(t.equipment_name)}</span></td>
+                <td>${esc(t.issue)}</td>
+                <td><span class="muted">${esc(t.reported_by || "—")}</span></td>
+                <td class="nowrap">${fmtStamp(t.created_at)}</td>
+                <td>${pill(t.status === "open" ? "expiring" : "active", t.status === "open" ? "Open" : "Fixed")}</td>
+                ${canManage ? `<td class="ta-right"><div class="row-actions">${t.status === "open" ? `<button class="btn btn-primary btn-sm" data-fix-ticket="${t.id}">Mark fixed</button>` : ""}<button class="icon-btn danger" data-del-ticket="${t.id}" title="Delete ticket">${ic.trash}</button></div></td>` : ""}
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini">No maintenance tickets. Use “Report issue” on an equipment row.</div>`;
 
     $("#page").innerHTML = `
       <section class="card">
@@ -2197,6 +2491,10 @@
       <section class="card">
         <div class="card-head"><h3 class="card-title">Equipment</h3>${canManage ? `<button class="btn btn-primary btn-sm" id="add-equipment">${ic.plus} Add Equipment</button>` : ""}</div>
         ${equipmentTable}
+      </section>
+      <section class="card" id="tickets-card">
+        <div class="card-head"><h3 class="card-title">Maintenance Tickets</h3><span class="chip">${openTickets.length} open</span></div>
+        ${ticketsTable}
       </section>`;
 
     const memberOptions = members.map((m) => ({ value: m.id, label: `${m.name} — ${m.phone}` }));
@@ -2226,6 +2524,10 @@
         const ptCancel = t.closest("[data-pt-cancel]");
         const editEq = t.closest("[data-edit-eq]");
         const delEq = t.closest("[data-del-eq]");
+        const reportEq = t.closest("[data-report-eq]");
+        const fixTicket = t.closest("[data-fix-ticket]");
+        const delTicket = t.closest("[data-del-ticket]");
+        const ptConfirm = t.closest("[data-pt-confirm]");
         try {
           if (editTr) {
             const row = trainers.find((x) => x.id === Number(editTr.dataset.editTrainer));
@@ -2260,12 +2562,80 @@
             await api(`/pt/${ptCancel.dataset.ptCancel}`, { method: "PUT", body: { status: "cancelled" } });
             toast("Session cancelled.");
             await render();
+          } else if (ptConfirm) {
+            const row = pt.find((x) => x.id === Number(ptConfirm.dataset.ptConfirm));
+            if (row) openPtConfirmModal(row);
+          } else if (reportEq) {
+            const eq = equipment.find((x) => x.id === Number(reportEq.dataset.reportEq));
+            if (eq) openTicketModal(eq);
+          } else if (fixTicket) {
+            await api(`/equipment-tickets/${fixTicket.dataset.fixTicket}`, { method: "PUT", body: { status: "fixed" } });
+            toast("Ticket marked fixed.");
+            await render();
+          } else if (delTicket) {
+            await api(`/equipment-tickets/${delTicket.dataset.delTicket}`, { method: "DELETE" });
+            toast("Ticket deleted.");
+            await render();
           }
         } catch (err) {
           toast(err.message, "err");
         }
       });
     });
+
+    function openTicketModal(eq) {
+      const modal = openModal({
+        title: "Report Equipment Issue",
+        subtitle: eq.name,
+        body: `<form id="ticket-form" class="form">
+          <label class="field"><span>What is the problem? *</span><textarea class="input" name="issue" rows="3" required placeholder="e.g. Belt slips at high speed"></textarea></label>
+          <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Raise Ticket</button></div>
+        </form>`,
+      });
+      const form = $("#ticket-form", modal);
+      $("[data-cancel]", form).addEventListener("click", closeModal);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        try {
+          await api("/equipment-tickets", {
+            method: "POST",
+            body: { equipment_id: eq.id, issue: String(fd.get("issue") || "").trim() },
+          });
+          closeModal();
+          toast("Maintenance ticket raised.");
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    }
+
+    function openPtConfirmModal(row) {
+      const modal = openModal({
+        title: "Confirm PT Session",
+        subtitle: `${row.member_name} · ${fmtDate(row.date)} ${row.time}`,
+        body: `<form id="pt-confirm-form" class="form">
+          <label class="field"><span>Session fee (₹) *</span><input class="input" type="number" name="fee" min="0" step="1" required value="${Number(row.fee) || 500}" /></label>
+          <p class="cell-sub">The member asked for this session. Set the fee and confirm the time.</p>
+          <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Confirm Session</button></div>
+        </form>`,
+      });
+      const form = $("#pt-confirm-form", modal);
+      $("[data-cancel]", form).addEventListener("click", closeModal);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        try {
+          await api(`/pt/${row.id}`, { method: "PUT", body: { status: "scheduled", fee: Number(fd.get("fee")) } });
+          closeModal();
+          toast("PT session confirmed.");
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    }
 
     function openTrainerModal(trainer = null) {
       const isEdit = !!trainer;

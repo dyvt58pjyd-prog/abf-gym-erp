@@ -27,6 +27,9 @@ Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on
 - **Store order requests:** members see the store catalog and request an order. Staff fulfill the order at the counter; stock and sales update automatically.
 - **AI Business Advisor (Insights):** reads live gym data and shows tips: pending dues, expired and expiring members, inactive members, low stock, due leads, pending orders and revenue trend.
 - **Data & Backup (Settings):** download members, payments, expenses and leads as CSV files, download a full JSON backup, and import members from a CSV file.
+- **Discount codes:** owner adds percent or flat codes with an expiry date on the Plans page. Apply a code when you add or renew a member. Code use is counted.
+- **Class booking and PT requests for members:** members see the class schedule and trainers, book or cancel a class slot, and send a personal training request. Staff confirm the request and set the fee.
+- **Equipment maintenance tickets:** staff report an issue on an equipment item. Open tickets show on the Training page and in the notification bell. Mark a ticket fixed when the repair is done.
 - **WhatsApp reminders:** one-click WhatsApp message link for each member from the Members page.
 - **Referral code:** each member gets a referral code on their dashboard.
 - **BMI:** add height to a member. The body progress window shows BMI from the latest weight.
