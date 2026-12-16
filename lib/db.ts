@@ -433,6 +433,7 @@ const MIGRATIONS = [
   `ALTER TABLE members ADD COLUMN dob TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN frozen_until TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN member_code TEXT`,
+  `ALTER TABLE members ADD COLUMN family_group_id INTEGER`,
 ];
 
 /* ------------------------------- seed ------------------------------- */

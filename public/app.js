@@ -10,6 +10,7 @@
 
   const ic = {
     grid: svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+    menu: svg('<path d="M3 6h18M3 12h18M3 18h18"/>'),
     users: svg('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
     tag: svg('<path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><circle cx="7" cy="7" r="1.4"/>'),
     card: svg('<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>'),
@@ -885,7 +886,8 @@
   function mountShell() {
     $("#root").innerHTML = `
       <div class="app">
-        <aside class="sidebar">
+        <div class="sidebar-overlay" id="sidebar-overlay"></div>
+        <aside class="sidebar" id="sidebar">
           <a class="brand-logo-link" href="#/dashboard" aria-label="ABF — All Body Fitness home">
             <img src="/logo.png" alt="ABF — All Body Fitness" class="brand-logo" width="640" height="386" />
           </a>
@@ -928,13 +930,19 @@
         <div class="topbar-eyebrow">${esc(subtitle)}</div>
         <h1>${esc(title)}</h1>
       </div>
-      <div class="topbar-actions">${actions}
+      <div class="topbar-actions"><button type="button" class="icon-btn mobile-menu-btn" id="mobile-menu-btn" aria-label="Open menu" title="Menu">${ic.menu}</button>${actions}
         <div class="notif-wrap" id="notif-wrap">
           <button type="button" class="icon-btn bell-btn" id="bell-btn" title="Notifications" aria-label="Notifications">${ic.bell}<span class="bell-badge" id="bell-badge" hidden></span></button>
           <div class="notif-panel" id="notif-panel" hidden></div>
         </div>
         <button type="button" class="icon-btn" data-logout title="Sign out" aria-label="Sign out">${ic.logout}</button>
       </div>`;
+    const menuBtn = $("#mobile-menu-btn");
+    if (menuBtn) menuBtn.onclick = () => { document.getElementById("sidebar")?.classList.toggle("open"); document.getElementById("sidebar-overlay")?.classList.toggle("open"); };
+    const overlay = $("#sidebar-overlay");
+    if (overlay) overlay.onclick = () => { document.getElementById("sidebar")?.classList.remove("open"); overlay.classList.remove("open"); };
+    const navEl = $("#nav");
+    if (navEl) navEl.onclick = (e) => { if (e.target.closest(".nav-item")) { document.getElementById("sidebar")?.classList.remove("open"); document.getElementById("sidebar-overlay")?.classList.remove("open"); } };
     const btn = $("#bell-btn");
     const panel = $("#notif-panel");
     btn.addEventListener("click", (e) => {
@@ -5530,7 +5538,11 @@
     }
   });
 
-  window.addEventListener("hashchange", render);
+  window.addEventListener("hashchange", () => {
+    document.getElementById("sidebar")?.classList.remove("open");
+    document.getElementById("sidebar-overlay")?.classList.remove("open");
+    render();
+  });
 
   async function boot() {
     document.title = `ABF · ${state.gym.gym_name || "All Body Fitness"}`;
