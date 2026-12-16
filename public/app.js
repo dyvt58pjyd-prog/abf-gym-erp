@@ -2496,14 +2496,16 @@
         if (couponRaw) payload.coupon_code = couponRaw;
       }
       try {
+        let created = null;
         if (isEdit) await api(`/members/${member.id}`, { method: "PUT", body: payload });
         else {
-          await api("/members", { method: "POST", body: payload });
+          created = await api("/members", { method: "POST", body: payload });
           if (lead) await api(`/leads/${lead.id}`, { method: "PUT", body: { status: "joined" } });
         }
         closeModal();
         toast(isEdit ? "Member updated." : lead ? "Lead joined as a member." : "Member added.");
         await render();
+        if (!isEdit && created) openWaiverModal(created);
       } catch (err) {
         toast(err.message, "err");
       }
