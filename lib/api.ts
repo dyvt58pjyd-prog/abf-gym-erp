@@ -1056,6 +1056,26 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
     const memberCode = `M${String(res.id).padStart(4, "0")}`;
     await run("UPDATE members SET member_code = ? WHERE id = ?", [memberCode, res.id]);
+    // create a login account for the member: username = member id, password = date of birth (DDMMYYYY)
+    let memberUsername = "";
+    let memberPassword = "";
+    if (dob) {
+      const parts = dob.split("-");
+      if (parts.length === 3) {
+        memberUsername = String(res.id);
+        memberPassword = `${parts[2]}${parts[1]}${parts[0]}`;
+        const exists = await one<{ id: number }>("SELECT id FROM users WHERE lower(username) = ?", [memberUsername.toLowerCase()]);
+        if (!exists) {
+          await run("INSERT INTO users (username, password_hash, name, email, role, member_id, active) VALUES (?, ?, ?, ?, 'member', ?, 1)", [
+            memberUsername,
+            hashPassword(memberPassword),
+            name,
+            email,
+            res.id,
+          ]);
+        }
+      }
+    }
     // send welcome letter + receipt by email
     const g = await getGymInfo();
     const welcomeRows = rowsHtml([
@@ -1067,8 +1087,9 @@ async function handleInner(req: NextRequest): Promise<Response> {
       ["Email", email],
       ...(paid > 0 ? [["Amount paid", `₹${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string], ["Received by", user.name] as [string, string]] : []),
       ...(balance > 0 ? [["Pending balance", `₹${balance}`] as [string, string]] : []),
+      ...(memberUsername ? [["Login username", memberUsername] as [string, string], ["Login password", memberPassword] as [string, string]] : []),
     ]);
-    const welcomeHtml = emailHtml(g, "Welcome to the gym", welcomeRows + `<p class="note">We are glad to have you. Keep this email as your membership receipt. Visit the front desk with any questions.</p>`);
+    const welcomeHtml = emailHtml(g, "Welcome to the gym", welcomeRows + `<p class="note">We are glad to have you. Keep this email as your membership receipt. Visit the front desk with any questions.</p>${memberUsername ? `<p class="note"><strong>Login details:</strong> Username <strong>${escHtml(memberUsername)}</strong>, Password <strong>${escHtml(memberPassword)}</strong> (your date of birth in DDMMYYYY). Change your password after first sign-in.</p>` : ""}`);
     try {
       const pdfBuf = await buildReceiptPdf({
         gym: g,
@@ -1085,6 +1106,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ["Email", email],
           ...(paid > 0 ? [["Amount paid", `Rs. ${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string], ["Received by", user.name] as [string, string]] : []),
           ...(balance > 0 ? [["Pending balance", `Rs. ${balance}`] as [string, string]] : []),
+          ...(memberUsername ? [["Login username", memberUsername] as [string, string], ["Login password", memberPassword] as [string, string]] : []),
         ],
         total: paid > 0 ? `Rs. ${paid}` : undefined,
         note: "Welcome to the gym. Keep this PDF as your membership receipt.",
