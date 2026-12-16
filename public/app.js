@@ -1841,6 +1841,7 @@
       const pass = e.target.closest("[data-pass]");
       const progress = e.target.closest("[data-progress]");
       const loyalty = e.target.closest("[data-loyalty]");
+      const badges = e.target.closest("[data-badges]");
       const renew = e.target.closest("[data-renew]");
       const edit = e.target.closest("[data-edit]");
       const del = e.target.closest("[data-del]");
@@ -1876,6 +1877,9 @@
       } else if (loyalty) {
         const m = find(loyalty.dataset.loyalty);
         if (m) openLoyaltyModal(m);
+      } else if (badges) {
+        const m = find(badges.dataset.badges);
+        if (m) openBadgesModal(m);
       } else if (renew) {
         const m = find(renew.dataset.renew);
         if (m) openRenewModal(m);
@@ -1918,7 +1922,8 @@
           const actions = [
             `<button class="icon-btn" data-pass="${m.id}" title="QR pass" aria-label="QR pass">${ic.qr}</button>`,
             `<button class="icon-btn" data-progress="${m.id}" title="Body progress" aria-label="Body progress">${ic.activity}</button>`,
-            `<button class="icon-btn" data-loyalty="${m.id}" title="Loyalty points" aria-label="Loyalty points">${ic.star || ic.trophy}</button>`, 
+            `<button class="icon-btn" data-loyalty="${m.id}" title="Loyalty points" aria-label="Loyalty points">${ic.star || ic.trophy}</button>`,
+            `<button class="icon-btn" data-badges="${m.id}" title="Badges" aria-label="Badges">${ic.trophy || ic.star}</button>`, 
             state.caps.manage_members && m.phone
               ? `<a class="icon-btn" target="_blank" rel="noopener" title="Send WhatsApp reminder" aria-label="Send WhatsApp reminder" href="${esc(
                   waLink(
@@ -2541,6 +2546,25 @@
         toast(err.message, "err");
       }
     });
+  }
+
+  async function openBadgesModal(member) {
+    let rows;
+    try {
+      rows = await api(`/members/${member.id}/badges`);
+    } catch (e) {
+      return toast(e.message, "err");
+    }
+    const body = `
+      <div class="card" style="padding:12px;margin-bottom:12px">
+        <div class="cell-name">${esc(member.name)}</div>
+        <div class="cell-sub">${rows.length} badge${rows.length === 1 ? "" : "s"} earned</div>
+      </div>
+      <div class="exp-list" style="max-height:260px;overflow:auto">
+        ${rows.length ? rows.map((b) => `<div class="exp-row"><div class="exp-info"><div class="exp-name">${esc(b.icon || "🏅")} ${esc(b.name)}</div><div class="exp-sub">${esc(b.description || "")} · ${fmtDate(b.awarded_on)}</div></div></div>`).join("") : `<div class="empty-mini">No badges yet. Check in, refer members, or complete challenges to earn badges.</div>`}
+      </div>
+    `;
+    openModal({ title: "Badges", subtitle: member.name, body });
   }
 
   async function openRenewModal(member) {

@@ -381,6 +381,22 @@ const SCHEMA = [
     reason TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS badges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    icon TEXT DEFAULT '🏅',
+    threshold_type TEXT NOT NULL DEFAULT 'checkins',
+    threshold_value INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS member_badges (
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    badge_id INTEGER NOT NULL REFERENCES badges(id) ON DELETE CASCADE,
+    awarded_on TEXT NOT NULL DEFAULT (date('now')),
+    PRIMARY KEY (member_id, badge_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS email_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     to_addr TEXT NOT NULL,
@@ -730,6 +746,20 @@ async function seed() {
   if (Number(couponCount?.n ?? 0) === 0) {
     await run("INSERT INTO coupons (code, type, value, active, expires_on) VALUES (?, 'percent', ?, 1, '')", ["ABF10", 10]);
     await run("INSERT INTO coupons (code, type, value, active, expires_on) VALUES (?, 'flat', ?, 1, '')", ["NEW200", 200]);
+  }
+
+  const badgeCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM badges");
+  if (Number(badgeCount?.n ?? 0) === 0) {
+    const ins = (code, name, description, icon, type, value) =>
+      run("INSERT INTO badges (code, name, description, icon, threshold_type, threshold_value) VALUES (?, ?, ?, ?, ?, ?)", [code, name, description, icon, type, value]);
+    await ins("first_checkin", "First Step", "Completed your first check-in.", "👟", "checkins", 1);
+    await ins("regular_10", "Regular", "10 check-ins completed.", "🔥", "checkins", 10);
+    await ins("dedicated_50", "Dedicated", "50 check-ins completed.", "💪", "checkins", 50);
+    await ins("century_100", "Century", "100 check-ins completed.", "🏆", "checkins", 100);
+    await ins("referrer_3", "Networker", "Referred 3 members.", "🤝", "referrals", 3);
+    await ins("referrer_10", "Ambassador", "Referred 10 members.", "🌟", "referrals", 10);
+    await ins("loyal_365", "Loyal Member", "Member for a full year.", "❤️", "tenure_days", 365);
+    await ins("challenge_win", "Challenge Champion", "Completed a challenge target.", "🥇", "challenges", 1);
   }
 
   const ticketCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM equipment_tickets");

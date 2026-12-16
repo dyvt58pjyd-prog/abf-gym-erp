@@ -378,7 +378,33 @@ async function checkInMember(memberId: number): Promise<{ ok: boolean; error?: s
   const open = await one<{ id: number }>("SELECT id FROM attendance WHERE member_id = ? AND date = ? AND check_out IS NULL", [m.id, t]);
   if (open) return { ok: false, error: `${m.name} is already checked in.` };
   await run("INSERT INTO attendance (member_id, date, check_in) VALUES (?, ?, ?)", [m.id, t, nowTime()]);
+  await awardBadges(m.id);
   return { ok: true };
+}
+
+async function awardBadges(memberId: number) {
+  const m = await getMember(memberId);
+  if (!m) return;
+  const badges = await all<any>("SELECT * FROM badges");
+  const earned = await all<any>("SELECT badge_id FROM member_badges WHERE member_id = ?", [memberId]);
+  const earnedSet = new Set(earned.map((e) => Number(e.badge_id)));
+  const checkins = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM attendance WHERE member_id = ?", [memberId]))?.n ?? 0);
+  const referrals = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM members WHERE referred_by = ?", [m.name]))?.n ?? 0);
+  const tenure = daysBetween(String(m.start_date || "").slice(0, 10), todayStr());
+  const challengesDone = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM challenge_entries ce JOIN challenges c ON c.id = ce.challenge_id WHERE ce.member_id = ? AND ce.value >= c.target AND c.target > 0", [memberId]))?.n ?? 0);
+  for (const b of badges) {
+    if (earnedSet.has(Number(b.id))) continue;
+    let met = false;
+    const type = String(b.threshold_type);
+    const val = Number(b.threshold_value);
+    if (type === "checkins") met = checkins >= val;
+    else if (type === "referrals") met = referrals >= val;
+    else if (type === "tenure_days") met = tenure >= val;
+    else if (type === "challenges") met = challengesDone >= val;
+    if (met) {
+      await run("INSERT OR IGNORE INTO member_badges (member_id, badge_id) VALUES (?, ?)", [memberId, b.id]);
+    }
+  }
 }
 
 /* ------------------------------ router ------------------------------- */
@@ -1018,6 +1044,11 @@ async function handleInner(req: NextRequest): Promise<Response> {
       });
       await sendMail({ to: email, subject: `Welcome to ${g.gym_name} — ${name}`, text: `Welcome to ${g.gym_name}, ${name}!`, html: welcomeHtml, attachments: [{ filename: `welcome-${name.replace(/\s+/g, "-")}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
     } catch { /* do not block */ }
+    if (b.referred_by) {
+      const ref = await one<{ id: number }>("SELECT id FROM members WHERE name = ? LIMIT 1", [String(b.referred_by).trim()]);
+      if (ref) await awardBadges(Number(ref.id));
+    }
+    await awardBadges(res.id);
     await audit(user, "member", `Added member ${name} on ${plan.name}${balance > 0 ? ` (balance ₹${balance})` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
     return json(await getMember(res.id), 201);
   }
@@ -2467,6 +2498,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
        ON CONFLICT(challenge_id, member_id) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
       [cid, memberId, value],
     );
+    await awardBadges(memberId);
     await audit(user, "challenge", `Updated challenge progress for ${ch.title}: ${value} ${ch.metric}`);
     return json({ ok: true }, 201);
   }
@@ -3124,6 +3156,35 @@ async function handleInner(req: NextRequest): Promise<Response> {
     await run("INSERT INTO loyalty_tx (member_id, points, reason) VALUES (?, ?, ?)", [member.id, -pts, String(b.reason || "Redeemed").trim()]);
     await audit(user, "loyalty", `Redeemed ${pts} points from ${member.name}`);
     return json({ ok: true, points: pts });
+  }
+
+  /* =============================== BADGES ============================== */
+  if (method === "GET" && path === "/badges") {
+    const rows = await all<any>("SELECT * FROM badges ORDER BY id ASC");
+    return json(rows);
+  }
+  const memberBadgesMatch = path.match(/^\/members\/(\d+)\/badges$/);
+  if (memberBadgesMatch && method === "GET") {
+    const mid = Number(memberBadgesMatch[1]);
+    const member = await getMember(mid);
+    if (!member) return notFound();
+    if (isMember && member.id !== user.member_id) return forbidden();
+    await awardBadges(mid);
+    const rows = await all<any>("SELECT b.*, mb.awarded_on FROM member_badges mb JOIN badges b ON b.id = mb.badge_id WHERE mb.member_id = ? ORDER BY mb.awarded_on DESC", [mid]);
+    return json(rows);
+  }
+  const awardBadgeMatch = path.match(/^\/members\/(\d+)\/badges$/);
+  if (awardBadgeMatch && method === "POST") {
+    if (!caps.manage_members) return forbidden();
+    const mid = Number(awardBadgeMatch[1]);
+    const member = await getMember(mid);
+    if (!member) return notFound();
+    const b = await body(req);
+    const badge = await one<any>("SELECT * FROM badges WHERE code = ? OR id = ?", [String(b.code || ""), Number(b.badge_id || 0)]);
+    if (!badge) return err("Badge not found.");
+    await run("INSERT OR IGNORE INTO member_badges (member_id, badge_id) VALUES (?, ?)", [mid, badge.id]);
+    await audit(user, "badge", `Awarded ${badge.name} to ${member.name}`);
+    return json({ ok: true });
   }
 
   return notFound();
