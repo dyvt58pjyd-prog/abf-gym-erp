@@ -1038,13 +1038,14 @@ async function handleInner(req: NextRequest): Promise<Response> {
     let invoiceNo = "";
     if (paid > 0) {
       invoiceNo = await nextInvoice();
-      await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
+      await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note, received_by) VALUES (?, ?, ?, ?, ?, ?, ?)", [
         invoiceNo,
         res.id,
         paid,
         pickMethod(b.payment_method),
         start,
         `New membership — ${plan.name}${coupon.discount > 0 ? ` · ${coupon.coupon.code} (−₹${coupon.discount})` : ""}`,
+        user.name,
       ]);
       const pts2 = Math.floor(paid / 100);
       if (pts2 > 0) {
@@ -1064,7 +1065,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
       ["Expiry date", expiry],
       ["Phone", phone],
       ["Email", email],
-      ...(paid > 0 ? [["Amount paid", `₹${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string]] : []),
+      ...(paid > 0 ? [["Amount paid", `₹${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string], ["Received by", user.name] as [string, string]] : []),
       ...(balance > 0 ? [["Pending balance", `₹${balance}`] as [string, string]] : []),
     ]);
     const welcomeHtml = emailHtml(g, "Welcome to the gym", welcomeRows + `<p class="note">We are glad to have you. Keep this email as your membership receipt. Visit the front desk with any questions.</p>`);
@@ -1082,7 +1083,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ["Expiry date", expiry],
           ["Phone", phone],
           ["Email", email],
-          ...(paid > 0 ? [["Amount paid", `Rs. ${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string]] : []),
+          ...(paid > 0 ? [["Amount paid", `Rs. ${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string], ["Received by", user.name] as [string, string]] : []),
           ...(balance > 0 ? [["Pending balance", `Rs. ${balance}`] as [string, string]] : []),
         ],
         total: paid > 0 ? `Rs. ${paid}` : undefined,
@@ -1224,13 +1225,14 @@ async function handleInner(req: NextRequest): Promise<Response> {
       id,
     ]);
     if (paid > 0) {
-      await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
+      await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note, received_by) VALUES (?, ?, ?, ?, ?, ?, ?)", [
         invoice,
         id,
         paid,
         pickMethod(b.method),
         t,
         String(b.note || "").trim() || `Renewal — ${plan.name}${coupon.discount > 0 ? ` · ${coupon.coupon.code} (−₹${coupon.discount})` : ""}`,
+        user.name,
       ]);
     }
     if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
@@ -1244,6 +1246,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ["New expiry", expiry],
           ["Amount paid", `₹${paid}`],
           ["Invoice", invoice],
+          ["Received by", user.name],
           ...(extraDue > 0 ? [["Pending balance", `₹${extraDue}`] as [string, string]] : []),
         ]);
         const html = emailHtml(gm, "Membership renewal receipt", r + `<p class="note">Thank you for renewing. Keep this email as your receipt.</p>`);
@@ -1260,6 +1263,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
             ["New expiry", expiry],
             ["Amount paid", `Rs. ${paid}`],
             ["Invoice", invoice],
+            ["Received by", user.name],
             ...(extraDue > 0 ? [["Pending balance", `Rs. ${extraDue}`] as [string, string]] : []),
           ],
           total: `Rs. ${paid}`,
@@ -1285,13 +1289,14 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (!(amount > 0)) return err("Amount must be more than 0.");
     if (amount > balance) return err(`Amount cannot be more than the balance of ₹${balance}.`);
     const invoice = await nextInvoice();
-    await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
+    await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note, received_by) VALUES (?, ?, ?, ?, ?, ?, ?)", [
       invoice,
       id,
       amount,
       pickMethod(b.method),
       isDate(b.date) ? b.date : todayStr(),
       String(b.note || "").trim() || "Balance collected",
+      user.name,
     ]);
     await run("UPDATE members SET balance = ? WHERE id = ?", [balance - amount, id]);
     const gm = await getGymInfo();
@@ -1303,6 +1308,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ["Invoice", invoice],
           ["Date", isDate(b.date) ? b.date : todayStr()],
           ["Method", pickMethod(b.method)],
+          ["Received by", user.name],
           ["Note", "Balance collected"],
         ]);
         const html = emailHtml(gm, "Payment receipt", r + `<p class="note">Thank you for your payment.</p>`);
@@ -1319,6 +1325,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
             ["Invoice", invoice],
             ["Date", isDate(b.date) ? b.date : todayStr()],
             ["Method", pickMethod(b.method)],
+            ["Received by", user.name],
             ["Note", "Balance collected"],
           ],
           total: `Rs. ${amount}`,
@@ -1390,13 +1397,14 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const amount = Number(b.amount);
     if (!(amount > 0)) return err("Amount must be more than 0.");
     const invoice = await nextInvoice();
-    await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
+    await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note, received_by) VALUES (?, ?, ?, ?, ?, ?, ?)", [
       invoice,
       member.id,
       amount,
       pickMethod(b.method),
       isDate(b.date) ? b.date : todayStr(),
       String(b.note || "").trim(),
+      user.name,
     ]);
     // award loyalty points: 1 point per 100 rupees paid
     const pts = Math.floor(amount / 100);
@@ -1413,6 +1421,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ["Invoice", invoice],
           ["Date", isDate(b.date) ? b.date : todayStr()],
           ["Method", pickMethod(b.method)],
+          ["Received by", user.name],
           ...(String(b.note || "").trim() ? [["Note", String(b.note).trim()] as [string, string]] : []),
         ]);
         const html = emailHtml(gm, "Payment receipt", r + `<p class="note">Thank you for your payment.</p>`);
@@ -1429,6 +1438,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
             ["Invoice", invoice],
             ["Date", isDate(b.date) ? b.date : todayStr()],
             ["Method", pickMethod(b.method)],
+            ["Received by", user.name],
             ...(String(b.note || "").trim() ? [["Note", String(b.note).trim()] as [string, string]] : []),
           ],
           total: `Rs. ${amount}`,
@@ -1461,6 +1471,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
         ["Invoice", pay.invoice_no],
         ["Date", pay.date],
         ["Method", pay.method],
+        ...(pay.received_by ? [["Received by", pay.received_by] as [string, string]] : []),
         ...(pay.note ? [["Note", pay.note] as [string, string]] : []),
       ],
       total: `Rs. ${pay.amount}`,
@@ -1927,8 +1938,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
     }
     const total = Number(prod.price) * qty;
     await run(
-      "INSERT INTO sales (product_id, member_id, qty, unit_price, total, method, date) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [prod.id, member ? member.id : null, qty, prod.price, total, pickMethod(b.method), isDate(b.date) ? b.date : todayStr()],
+      "INSERT INTO sales (product_id, member_id, qty, unit_price, total, method, date, received_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [prod.id, member ? member.id : null, qty, prod.price, total, pickMethod(b.method), isDate(b.date) ? b.date : todayStr(), user.name],
     );
     await run("UPDATE products SET stock = stock - ? WHERE id = ?", [qty, prod.id]);
     if (member && isEmail(member.email)) {
@@ -1942,6 +1953,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ["Total", `₹${total}`],
           ["Date", isDate(b.date) ? b.date : todayStr()],
           ["Method", pickMethod(b.method)],
+          ["Received by", user.name],
         ]);
         const html = emailHtml(gm, "Store purchase receipt", r + `<p class="note">Thank you for your purchase.</p>`);
         const pdfBuf = await buildReceiptPdf({
@@ -1958,6 +1970,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
             ["Total", `Rs. ${total}`],
             ["Date", isDate(b.date) ? b.date : todayStr()],
             ["Method", pickMethod(b.method)],
+            ["Received by", user.name],
           ],
           total: `Rs. ${total}`,
           note: "Thank you for your purchase. Keep this PDF as your receipt.",
@@ -2666,8 +2679,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (Number(prod.stock) < Number(order.qty)) return err(`Only ${prod.stock} left in stock for ${prod.name}.`);
     const b = await body(req);
     await run(
-      "INSERT INTO sales (product_id, member_id, qty, unit_price, total, method, date) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [prod.id, order.member_id, order.qty, prod.price, order.total, pickMethod(b.method), todayStr()],
+      "INSERT INTO sales (product_id, member_id, qty, unit_price, total, method, date, received_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [prod.id, order.member_id, order.qty, prod.price, order.total, pickMethod(b.method), todayStr(), user.name],
     );
     await run("UPDATE products SET stock = stock - ? WHERE id = ?", [order.qty, prod.id]);
     await run("UPDATE orders SET status = 'fulfilled' WHERE id = ?", [id]);

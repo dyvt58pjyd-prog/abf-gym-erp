@@ -3197,6 +3197,7 @@
           <div><span>Received from</span><strong>${esc(p.member_name || "")}</strong></div>
           <div><span>Date</span><strong>${fmtDate(p.date)}</strong></div>
           <div><span>Payment method</span><strong>${esc(p.method)}</strong></div>
+          ${p.received_by ? `<div><span>Received by</span><strong>${esc(p.received_by)}</strong></div>` : ""}
         </div>
         <table class="receipt-table"><thead><tr><th>Description</th><th>Amount</th></tr></thead>
           <tbody><tr><td>${esc(p.note || "Gym membership payment")}</td><td>${fmtMoney(p.amount)}</td></tr></tbody>

@@ -152,6 +152,7 @@ const SCHEMA = [
     method TEXT NOT NULL DEFAULT 'Cash',
     date TEXT NOT NULL,
     note TEXT DEFAULT '',
+    received_by TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS attendance (
@@ -227,6 +228,7 @@ const SCHEMA = [
     total REAL NOT NULL DEFAULT 0,
     method TEXT NOT NULL DEFAULT 'Cash',
     date TEXT NOT NULL,
+    received_by TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS announcements (
@@ -442,6 +444,8 @@ const MIGRATIONS = [
   `ALTER TABLE members ADD COLUMN area TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN city TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN pincode TEXT DEFAULT ''`,
+  `ALTER TABLE payments ADD COLUMN received_by TEXT DEFAULT ''`,
+  `ALTER TABLE sales ADD COLUMN received_by TEXT DEFAULT ''`,
 ];
 
 /* ------------------------------- seed ------------------------------- */
