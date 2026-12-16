@@ -2735,7 +2735,7 @@
         </table>
         <div class="receipt-foot">Thank you for training with us. · ${esc(g.gym_name || "")}</div>
       </div>
-      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close2>Close</button>${p.member_email ? `<button type="button" class="btn btn-ghost" id="receipt-email-btn">${ic.mail} Email Receipt</button>` : ""}<button type="button" class="btn btn-primary" id="receipt-print-btn">${ic.printer} Print</button></div>`,
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close2>Close</button>${p.member_email ? `<button type="button" class="btn btn-ghost" id="receipt-email-btn">${ic.mail} Email Receipt</button>` : ""}<a class="btn btn-ghost" href="/api/payments/${p.id}/receipt.pdf" download="receipt-${p.invoice_no}.pdf">Download PDF</a><button type="button" class="btn btn-primary" id="receipt-print-btn">${ic.printer} Print</button></div>`,
     });
     $("[data-close2]", modal).addEventListener("click", closeModal);
     $("#receipt-print-btn", modal).addEventListener("click", () => window.print());

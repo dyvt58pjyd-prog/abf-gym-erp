@@ -13,6 +13,7 @@ import {
 } from "./auth";
 import { buildDiet, buildWorkout, goalLabel, normalizeGoal } from "./templates";
 import { getSmtpSettings, isEmail, saveSmtpSettings, sendMail, toPublicSmtp } from "./mailer";
+import { buildReceiptPdf } from "./receipt";
 
 /* ------------------------------ helpers ------------------------------ */
 
@@ -433,7 +434,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
         to: toEmail,
         subject: `${gym.gym_name} sign-in code`,
         text: `Your one-time sign-in code for ${gym.gym_name} is: ${code}. It expires in ${OTP_TTL_MIN} minutes.`,
-        html: emailHtml(gym, "Your sign-in code", `<div style="text-align:center;padding:10px 0"><div style="font-size:34px;font-weight:700;letter-spacing:8px;color:#1e3a8a">${escHtml(code)}</div><p class="note" style="text-align:center">This code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.</p></div>`),
+        html: emailHtml(gym, "Your sign-in code", `<div style="text-align:center;padding:10px 0"><div style="font-size:34px;font-weight:700;letter-spacing:8px;color:#ff2d3d">${escHtml(code)}</div><p class="note" style="text-align:center">This code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.</p></div>`),
       });
       if (!sent.ok) return err(sent.error || "Could not send the email.", 500);
       const masked = toEmail.replace(/^(.{2}).*(@.*)$/, "$1***$2");
@@ -531,7 +532,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
     await run("UPDATE otp_codes SET used = 1 WHERE user_id = ? AND used = 0", [row.id]);
     await run("INSERT INTO otp_codes (user_id, code_hash, expires_at, tries, used) VALUES (?, ?, ?, 0, 0)", [row.id, hashPassword(code), expiresAt]);
     const gym = await getGymInfo();
-    const sent = await sendMail({ to: toEmail, subject: `${gym.gym_name} password reset code`, text: `Your password reset code for ${gym.gym_name} is: ${code}. It expires in ${OTP_TTL_MIN} minutes.`, html: emailHtml(gym, "Password reset code", `<div style="text-align:center;padding:10px 0"><div style="font-size:34px;font-weight:700;letter-spacing:8px;color:#1e3a8a">${escHtml(code)}</div><p class="note" style="text-align:center">This code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.</p></div>`) });
+    const sent = await sendMail({ to: toEmail, subject: `${gym.gym_name} password reset code`, text: `Your password reset code for ${gym.gym_name} is: ${code}. It expires in ${OTP_TTL_MIN} minutes.`, html: emailHtml(gym, "Password reset code", `<div style="text-align:center;padding:10px 0"><div style="font-size:34px;font-weight:700;letter-spacing:8px;color:#ff2d3d">${escHtml(code)}</div><p class="note" style="text-align:center">This code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.</p></div>`) });
     if (!sent.ok) return err(sent.error || "Could not send the email.", 500);
     return json({ ok: true, message: "If that account exists, a code was sent." });
   }
@@ -986,7 +987,24 @@ async function handleInner(req: NextRequest): Promise<Response> {
     ]);
     const welcomeHtml = emailHtml(g, "Welcome to the gym", welcomeRows + `<p class="note">We are glad to have you. Keep this email as your membership receipt. Visit the front desk with any questions.</p>`);
     try {
-      await sendMail({ to: email, subject: `Welcome to ${g.gym_name} — ${name}`, text: `Welcome to ${g.gym_name}, ${name}!`, html: welcomeHtml });
+      const pdfBuf = await buildReceiptPdf({
+        gym: g,
+        title: "Welcome & Membership Receipt",
+        invoice: invoiceNo || "MEMBER",
+        date: start,
+        rows: [
+          ["Member", name],
+          ["Plan", `${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})`],
+          ["Start date", start],
+          ["Expiry date", expiry],
+          ["Phone", phone],
+          ["Email", email],
+          ...(paid > 0 ? [["Amount paid", `Rs. ${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string]] : []),
+          ...(balance > 0 ? [["Pending balance", `Rs. ${balance}`] as [string, string]] : []),
+        ],
+        note: "Welcome to the gym. Keep this PDF as your membership receipt.",
+      });
+      await sendMail({ to: email, subject: `Welcome to ${g.gym_name} — ${name}`, text: `Welcome to ${g.gym_name}, ${name}!`, html: welcomeHtml, attachments: [{ filename: `welcome-${name.replace(/\s+/g, "-")}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
     } catch { /* do not block */ }
     await audit(user, "member", `Added member ${name} on ${plan.name}${balance > 0 ? ` (balance ₹${balance})` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
     return json(await getMember(res.id), 201);
@@ -1130,7 +1148,22 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ...(extraDue > 0 ? [["Pending balance", `₹${extraDue}`] as [string, string]] : []),
         ]);
         const html = emailHtml(gm, "Membership renewal receipt", r + `<p class="note">Thank you for renewing. Keep this email as your receipt.</p>`);
-        await sendMail({ to: member.email, subject: `${gm.gym_name} renewal receipt — ${invoice}`, text: `Renewal receipt ${invoice}`, html });
+        const pdfBuf = await buildReceiptPdf({
+          gym: gm,
+          title: "Membership Renewal Receipt",
+          invoice,
+          date: t,
+          rows: [
+            ["Member", member.name],
+            ["Plan", `${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})`],
+            ["New expiry", expiry],
+            ["Amount paid", `Rs. ${paid}`],
+            ["Invoice", invoice],
+            ...(extraDue > 0 ? [["Pending balance", `Rs. ${extraDue}`] as [string, string]] : []),
+          ],
+          note: "Thank you for renewing. Keep this PDF as your receipt.",
+        });
+        await sendMail({ to: member.email, subject: `${gm.gym_name} renewal receipt — ${invoice}`, text: `Renewal receipt ${invoice}`, html, attachments: [{ filename: `renewal-${invoice}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
       } catch { /* ignore */ }
     }
     await audit(user, "member", `Renewed ${member.name} on ${plan.name} (${invoice})${extraDue > 0 ? ` · balance ₹${extraDue}` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
@@ -1159,6 +1192,36 @@ async function handleInner(req: NextRequest): Promise<Response> {
       String(b.note || "").trim() || "Balance collected",
     ]);
     await run("UPDATE members SET balance = ? WHERE id = ?", [balance - amount, id]);
+    const gm = await getGymInfo();
+    if (isEmail(member.email)) {
+      try {
+        const r = rowsHtml([
+          ["Member", member.name],
+          ["Amount", `Rs. ${amount}`],
+          ["Invoice", invoice],
+          ["Date", isDate(b.date) ? b.date : todayStr()],
+          ["Method", pickMethod(b.method)],
+          ["Note", "Balance collected"],
+        ]);
+        const html = emailHtml(gm, "Payment receipt", r + `<p class="note">Thank you for your payment.</p>`);
+        const pdfBuf = await buildReceiptPdf({
+          gym: gm,
+          title: "Payment Receipt",
+          invoice,
+          date: isDate(b.date) ? b.date : todayStr(),
+          rows: [
+            ["Member", member.name],
+            ["Amount", `Rs. ${amount}`],
+            ["Invoice", invoice],
+            ["Date", isDate(b.date) ? b.date : todayStr()],
+            ["Method", pickMethod(b.method)],
+            ["Note", "Balance collected"],
+          ],
+          note: "Thank you for your payment. Keep this PDF as your receipt.",
+        });
+        await sendMail({ to: member.email, subject: `${gm.gym_name} payment receipt — ${invoice}`, text: `Payment receipt ${invoice}`, html, attachments: [{ filename: `payment-${invoice}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
+      } catch { /* ignore */ }
+    }
     await audit(user, "payment", `Collected balance ₹${amount} from ${member.name} (${invoice})`);
     return json({ ok: true, invoice_no: invoice, balance: balance - amount }, 201);
   }
@@ -1242,11 +1305,56 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ...(String(b.note || "").trim() ? [["Note", String(b.note).trim()] as [string, string]] : []),
         ]);
         const html = emailHtml(gm, "Payment receipt", r + `<p class="note">Thank you for your payment.</p>`);
-        await sendMail({ to: member.email, subject: `${gm.gym_name} payment receipt — ${invoice}`, text: `Payment receipt ${invoice}`, html });
+        const pdfBuf = await buildReceiptPdf({
+          gym: gm,
+          title: "Payment Receipt",
+          invoice,
+          date: isDate(b.date) ? b.date : todayStr(),
+          rows: [
+            ["Member", member.name],
+            ["Amount", `Rs. ${amount}`],
+            ["Invoice", invoice],
+            ["Date", isDate(b.date) ? b.date : todayStr()],
+            ["Method", pickMethod(b.method)],
+            ...(String(b.note || "").trim() ? [["Note", String(b.note).trim()] as [string, string]] : []),
+          ],
+          note: "Thank you for your payment. Keep this PDF as your receipt.",
+        });
+        await sendMail({ to: member.email, subject: `${gm.gym_name} payment receipt — ${invoice}`, text: `Payment receipt ${invoice}`, html, attachments: [{ filename: `payment-${invoice}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
       } catch { /* ignore */ }
     }
     await audit(user, "payment", `Recorded payment ${invoice} of ₹${amount} from ${member.name}`);
     return json({ ok: true, invoice_no: invoice }, 201);
+  }
+  const paymentReceiptMatch = path.match(/^\/payments\/(\d+)\/receipt\.pdf$/);
+  if (paymentReceiptMatch && method === "GET") {
+    const pid = Number(paymentReceiptMatch[1]);
+    const pay = await one<any>(`SELECT pay.*, m.name AS member_name, m.email AS member_email, m.phone AS member_phone FROM payments pay JOIN members m ON m.id = pay.member_id WHERE pay.id = ?`, [pid]);
+    if (!pay) return notFound();
+    if (isMember && pay.member_id !== user.member_id) return forbidden();
+    const gm = await getGymInfo();
+    const pdfBuf = await buildReceiptPdf({
+      gym: gm,
+      title: "Payment Receipt",
+      invoice: pay.invoice_no,
+      date: pay.date,
+      rows: [
+        ["Member", pay.member_name],
+        ["Amount", `Rs. ${pay.amount}`],
+        ["Invoice", pay.invoice_no],
+        ["Date", pay.date],
+        ["Method", pay.method],
+        ...(pay.note ? [["Note", pay.note] as [string, string]] : []),
+      ],
+      note: "Thank you for your payment. Keep this PDF as your receipt.",
+    });
+    return new Response(new Uint8Array(pdfBuf), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="receipt-${pay.invoice_no}.pdf"`,
+      },
+    });
   }
 
   /* ============================= ATTENDANCE =========================== */
@@ -1718,7 +1826,23 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ["Method", pickMethod(b.method)],
         ]);
         const html = emailHtml(gm, "Store purchase receipt", r + `<p class="note">Thank you for your purchase.</p>`);
-        await sendMail({ to: member.email, subject: `${gm.gym_name} store receipt — ${prod.name}`, text: `Store receipt ${prod.name}`, html });
+        const pdfBuf = await buildReceiptPdf({
+          gym: gm,
+          title: "Store Purchase Receipt",
+          invoice: `SALE`,
+          date: isDate(b.date) ? b.date : todayStr(),
+          rows: [
+            ["Member", member.name],
+            ["Item", prod.name],
+            ["Quantity", String(qty)],
+            ["Unit price", `Rs. ${prod.price}`],
+            ["Total", `Rs. ${total}`],
+            ["Date", isDate(b.date) ? b.date : todayStr()],
+            ["Method", pickMethod(b.method)],
+          ],
+          note: "Thank you for your purchase. Keep this PDF as your receipt.",
+        });
+        await sendMail({ to: member.email, subject: `${gm.gym_name} store receipt — ${prod.name}`, text: `Store receipt ${prod.name}`, html, attachments: [{ filename: `store-${prod.name.replace(/\s+/g, "-")}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
       } catch { /* ignore */ }
     }
     await audit(user, "store", `Sold ${qty} x ${prod.name} for ₹${total}`);
@@ -2757,19 +2881,19 @@ function escHtml(s: unknown): string {
 }
 function emailHtml(gym: any, title: string, rowsHtml: string): string {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
-  body{margin:0;padding:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#1f2937;}
+  body{margin:0;padding:0;background:#070709;font-family:Arial,Helvetica,sans-serif;color:#f3f3f6;}
   .wrap{max-width:580px;margin:0 auto;padding:24px 16px;}
-  .card{background:#ffffff;border-radius:14px;box-shadow:0 6px 20px rgba(15,23,42,.08);overflow:hidden;}
-  .head{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:22px 26px;}
-  .head h1{margin:0;font-size:20px;font-weight:700;}
-  .head p{margin:6px 0 0;opacity:.9;font-size:13px;}
-  .body{padding:24px 26px;}
-  .row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #eef2f7;font-size:14px;}
+  .card{background:#111116;border:1px solid #1e1e26;border-radius:14px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.5);}
+  .head{background:linear-gradient(135deg,#ff2d3d,#e50914 55%,#9c0810);color:#fff;padding:22px 26px;}
+  .head h1{margin:0;font-size:20px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;}
+  .head p{margin:6px 0 0;opacity:.92;font-size:13px;}
+  .body{padding:24px 26px;background:#111116;}
+  .row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #1e1e26;font-size:14px;}
   .row:last-child{border-bottom:none;}
-  .label{color:#6b7280;}
-  .val{font-weight:600;color:#111827;}
-  .note{margin-top:14px;font-size:13px;color:#4b5563;line-height:1.5;}
-  .foot{padding:16px 26px;background:#f9fafb;color:#6b7280;font-size:12px;line-height:1.5;}
+  .label{color:#8e8e9a;}
+  .val{font-weight:600;color:#f3f3f6;}
+  .note{margin-top:14px;font-size:13px;color:#a1a1ad;line-height:1.5;}
+  .foot{padding:16px 26px;background:#0b0b0f;color:#5f5f6c;font-size:12px;line-height:1.5;border-top:1px solid #1e1e26;}
   </style></head><body><div class="wrap"><div class="card">
   <div class="head"><h1>${escHtml(gym?.gym_name || "Gym")}</h1><p>${escHtml(title)}</p></div>
   <div class="body">${rowsHtml}</div>
