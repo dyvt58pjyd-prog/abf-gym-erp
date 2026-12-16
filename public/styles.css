@@ -524,6 +524,21 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(0.7) sepi
 
 /* ======================= v2 additions ======================= */
 
+/* ABF logo */
+.brand-logo-link { display: flex; justify-content: center; padding: 2px 2px 0; }
+.brand-logo {
+  display: block; width: 100%; max-width: 204px; height: auto;
+  background: #fff; border-radius: 12px; padding: 8px 10px;
+  box-shadow: 0 12px 26px -14px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.auth-logo-card {
+  width: 100%; max-width: 330px; margin: 0 auto 16px;
+  background: #fff; border-radius: 16px; padding: 14px 16px;
+  box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.auth-logo { display: block; width: 100%; height: auto; }
+.receipt-logo { width: 118px; height: auto; display: block; margin-bottom: 6px; }
+
 .btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .btn-block { width: 100%; padding: 12px 16px; font-size: 14px; }
 .brand-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 170px; }
@@ -628,6 +643,8 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(0.7) sepi
 
 @media (max-width: 880px) {
   .sidebar-foot { display: none; }
+  .brand-logo-link { padding: 0; flex-shrink: 0; }
+  .brand-logo { width: auto; height: 44px; max-width: none; border-radius: 10px; padding: 4px 7px; }
 }
 
 @media (max-width: 580px) {

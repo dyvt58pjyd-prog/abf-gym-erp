@@ -250,13 +250,9 @@
     $("#root").innerHTML = `
       <div class="auth-screen">
         <div class="auth-card">
-          <div class="auth-brand">
-            <span class="brand">
-              <span class="brand-mark">${ic.dumbbell}</span>
-              <span class="brand-text"><span class="brand-name">ABF</span><span class="brand-sub">All Body Fitness</span></span>
-            </span>
+          <div class="auth-logo-card">
+            <img src="/logo.png" alt="${esc(info.gym_name || "All Body Fitness")} logo" class="auth-logo" width="640" height="386" />
           </div>
-          <div class="auth-gym">${esc(info.gym_name || "All Body Fitness")}</div>
           <div class="auth-sub">${esc(info.tagline || "Staff & member portal")}</div>
           <div class="auth-error" id="login-error" ${message ? 'style="display:block"' : ""}>${esc(message)}</div>
           <form id="login-form" class="form">
@@ -324,9 +320,8 @@
     $("#root").innerHTML = `
       <div class="app">
         <aside class="sidebar">
-          <a class="brand" href="#/dashboard">
-            <span class="brand-mark">${ic.dumbbell}</span>
-            <span class="brand-text"><span class="brand-name">ABF</span><span class="brand-sub">All Body Fitness</span></span>
+          <a class="brand-logo-link" href="#/dashboard" aria-label="ABF — All Body Fitness home">
+            <img src="/logo.png" alt="ABF — All Body Fitness" class="brand-logo" width="640" height="386" />
           </a>
           <nav class="nav" id="nav" aria-label="Main"></nav>
           <div class="sidebar-foot">
@@ -1059,7 +1054,7 @@
       subtitle: `${p.invoice_no} · ${fmtDate(p.date)}`,
       body: `<div class="receipt-print">
         <div class="receipt-head">
-          <div><div class="receipt-gym">${esc(g.gym_name || "Gym")}</div><div class="receipt-meta">${esc(g.address || "")}</div><div class="receipt-meta">${esc(g.phone || "")}</div></div>
+          <div><img src="/logo.png" alt="" class="receipt-logo" /><div class="receipt-gym">${esc(g.gym_name || "Gym")}</div><div class="receipt-meta">${esc(g.address || "")}</div><div class="receipt-meta">${esc(g.phone || "")}</div></div>
           <div class="receipt-right"><div class="receipt-label">RECEIPT</div><div class="receipt-no">${esc(p.invoice_no)}</div></div>
         </div>
         <div class="receipt-rows">
