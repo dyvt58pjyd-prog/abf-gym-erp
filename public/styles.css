@@ -1111,7 +1111,7 @@ button, a, .icon-btn { touch-action: manipulation; }
   .modal-backdrop { padding: 0; align-items: stretch; }
   .modal { max-width: 100%; width: 100%; min-height: 100%; border-radius: 0; border: none; }
   .modal-body { padding: 14px 16px 20px; }
-  .modal-head { padding: 16px 16px 0; }
+  .modal-head { padding: 16px 16px 0; position: sticky; top: 0; background: linear-gradient(180deg, #16161d 0%, #0f0f14 100%); z-index: 2; }
   .table { font-size: 12.5px; }
   .table th, .table td { padding: 8px 6px; }
   .icon-btn { min-width: 36px; min-height: 36px; }
@@ -1181,8 +1181,9 @@ button, a, .icon-btn { touch-action: manipulation; }
   .table td:last-child .btn,
   .table td:last-child .icon-btn { margin: 2px; }
 
-  .modal { border-radius: 0; min-height: 100%; }
-  .modal-body { max-height: calc(100vh - 120px); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .modal-backdrop { overflow: hidden; }
+  .modal { border-radius: 0; min-height: 100%; overflow: hidden; }
+  .modal-body { max-height: calc(100vh - 120px); max-height: calc(100dvh - 120px); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .modal-actions { flex-direction: column-reverse; gap: 8px; }
   .modal-actions .btn { width: 100%; min-height: 42px; }
 
