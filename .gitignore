@@ -25,4 +25,9 @@ npm-debug.log*
 
 # tool state and local screenshots
 .freebuff/
+.environment/
+.vercel/
 preview-*.png
+AGENTS.md
+.vercel
+.env*

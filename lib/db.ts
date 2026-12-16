@@ -98,9 +98,19 @@ const SCHEMA = [
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     name TEXT NOT NULL,
+    email TEXT DEFAULT '',
     role TEXT NOT NULL DEFAULT 'reception',
     member_id INTEGER,
     active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS otp_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0,
+    used INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS plans (
@@ -360,6 +370,7 @@ const SCHEMA = [
 ];
 
 const MIGRATIONS = [
+  `ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN balance REAL NOT NULL DEFAULT 0`,
   `ALTER TABLE members ADD COLUMN height_cm REAL`,
   `ALTER TABLE members ADD COLUMN dob TEXT DEFAULT ''`,
@@ -476,9 +487,9 @@ async function seed() {
 
   /* demo logins for staff and member roles (delete them in Settings before real use) */
   const demoPw = process.env.DEMO_PASSWORD || "abf123";
-  const demoAccounts: { username: string; name: string; role: string; memberName?: string }[] = [
-    { username: "reception", name: "Front Desk", role: "reception" },
-    { username: "reception2", name: "Evening Reception", role: "reception" },
+  const demoAccounts: { username: string; name: string; role: string; memberName?: string; email?: string }[] = [
+    { username: "reception", name: "Front Desk", role: "reception", email: "abf.khamgaon@gmail.com" },
+    { username: "reception2", name: "Evening Reception", role: "reception", email: "abf.khamgaon@gmail.com" },
     { username: "trainer", name: "Rahul Deshmukh", role: "trainer" },
     { username: "trainer2", name: "Sneha Patil", role: "trainer" },
     { username: "member", name: "Aarav Sharma", role: "member", memberName: "Aarav Sharma" },
@@ -493,10 +504,11 @@ async function seed() {
       if (!m) continue;
       memberId = Number(m.id);
     }
-    await run("INSERT INTO users (username, password_hash, name, role, member_id, active) VALUES (?, ?, ?, ?, ?, 1)", [
+    await run("INSERT INTO users (username, password_hash, name, email, role, member_id, active) VALUES (?, ?, ?, ?, ?, ?, 1)", [
       acc.username,
       hashPassword(demoPw),
       acc.name,
+      acc.email || "",
       acc.role,
       memberId,
     ]);

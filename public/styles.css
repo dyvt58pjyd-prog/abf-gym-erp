@@ -1033,6 +1033,29 @@ body.is-loading::before { opacity: 1; animation: loadBar 1.1s cubic-bezier(0.2, 
 .fb-top { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
 .fb-top .icon-btn { margin-left: auto; }
 
+/* OTP email sign-in */
+.auth-tabs { display: flex; gap: 6px; margin-bottom: 14px; padding: 4px; background: rgba(255,255,255,0.04); border-radius: 10px; }
+.auth-tab { flex: 1; border: none; background: transparent; color: var(--muted); padding: 8px 10px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
+.auth-tab.on { background: var(--red); color: #fff; }
+.auth-tab:hover:not(.on) { color: #fff; background: rgba(255,255,255,0.06); }
+.otp-boxes { display: flex; gap: 8px; justify-content: center; margin: 12px 0 8px; }
+.otp-box {
+  width: 46px; height: 54px; text-align: center; font-size: 22px; font-weight: 700;
+  border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,0.04);
+  color: #fff; outline: none; transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.otp-box:focus { border-color: var(--red-bright); box-shadow: 0 0 0 3px rgba(229,9,20,0.2); }
+.otp-box.filled { border-color: var(--red); transform: scale(1.06); animation: otpPop 0.18s ease; }
+@keyframes otpPop { 0% { transform: scale(0.85); } 100% { transform: scale(1.06); } }
+.otp-status { min-height: 18px; font-size: 13px; text-align: center; margin: 6px 0 10px; color: var(--muted); }
+.otp-status.err { color: #ff6b6b; }
+.otp-status.ok { color: #6ee7a0; }
+.otp-resend { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.link-btn { background: transparent; border: none; color: var(--red-bright); cursor: pointer; font-size: 12px; font-weight: 600; padding: 0; }
+.link-btn:disabled { color: var(--muted); cursor: not-allowed; opacity: 0.6; }
+.auth-card.shake { animation: authShake 0.4s ease; }
+@keyframes authShake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-8px)} 40%{transform:translateX(8px)} 60%{transform:translateX(-6px)} 80%{transform:translateX(6px)} }
+
 /* respect reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }

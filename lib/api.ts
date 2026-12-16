@@ -136,6 +136,11 @@ async function applyCoupon(rawCode: unknown, price: number): Promise<{ discount:
 /* ------------------------------- login ------------------------------- */
 
 const loginAttempts = new Map<string, { count: number; until: number }>();
+const otpRequests = new Map<string, { count: number; until: number }>();
+const OTP_TTL_MIN = 10;
+const OTP_MAX_TRIES = 5;
+const OTP_REQ_LIMIT = 5;
+const OTP_REQ_WINDOW = 15 * 60000;
 
 /* ------------------------------ dashboard ---------------------------- */
 
@@ -424,6 +429,104 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const u = await getUserFromRequest(req);
     if (!u) return err("Not signed in.", 401);
     return json({ user: publicUser(u), caps: capabilities(u.role), gym: await getGymInfo() });
+  }
+
+  /* ---------- OTP sign-in (email) ---------- */
+  if (method === "POST" && path === "/auth/otp/request") {
+    const b = await body(req);
+    const username = String(b.username || "").trim().toLowerCase();
+    if (!username) return err("Enter your username or email.");
+    // resolve user by username or email
+    let row: any = await one<any>("SELECT * FROM users WHERE lower(username) = ?", [username]);
+    if (!row) row = await one<any>("SELECT * FROM users WHERE lower(email) = ?", [username]);
+    if (!row || !row.active) return err("No active account matches that username or email.", 404);
+    // only member and reception accounts may use email OTP
+    if (row.role !== "member" && row.role !== "reception") {
+      return err("Email sign-in is only available for member and reception accounts.", 403);
+    }
+    // resolve recipient email: user.email, then linked member's email
+    let toEmail = String(row.email || "").trim();
+    if (!toEmail && row.member_id) {
+      const m = await one<any>("SELECT email FROM members WHERE id = ?", [row.member_id]);
+      toEmail = String(m?.email || "").trim();
+    }
+    if (!isEmail(toEmail)) return err("No email address is set on this account. Ask the gym owner to add one in Settings.");
+
+    // rate limit per username
+    const att = otpRequests.get(username);
+    if (att && att.count >= OTP_REQ_LIMIT && att.until > Date.now()) {
+      return err("Too many code requests. Try again in 15 minutes.", 429);
+    }
+    const next = {
+      count: (att && att.until > Date.now() ? att.count : 0) + 1,
+      until: Date.now() + OTP_REQ_WINDOW,
+    };
+    otpRequests.set(username, next);
+
+    // generate 6-digit code
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + OTP_TTL_MIN * 60000).toISOString();
+    // invalidate previous unused codes for this user
+    await run("UPDATE otp_codes SET used = 1 WHERE user_id = ? AND used = 0", [row.id]);
+    await run("INSERT INTO otp_codes (user_id, code_hash, expires_at, tries, used) VALUES (?, ?, ?, 0, 0)", [
+      row.id,
+      hashPassword(code),
+      expiresAt,
+    ]);
+
+    const gym = await getGymInfo();
+    const subject = `${gym.gym_name} sign-in code`;
+    const text = `Your one-time sign-in code for ${gym.gym_name} is: ${code}\n\nThis code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.\n\n— ${gym.gym_name}`;
+    const sent = await sendMail({ to: toEmail, subject, text });
+    if (!sent.ok) return err(sent.error || "Could not send the email.", 500);
+    // mask email for response
+    const masked = toEmail.replace(/^(.{2}).*(@.*)$/, "$1***$2");
+    return json({ ok: true, message: `Code sent to ${masked}. It expires in ${OTP_TTL_MIN} minutes.` });
+  }
+
+  if (method === "POST" && path === "/auth/otp/verify") {
+    const b = await body(req);
+    const username = String(b.username || "").trim().toLowerCase();
+    const code = String(b.code || "").trim();
+    if (!username || !code) return err("Enter your username and the code.");
+    if (!/^\d{6}$/.test(code)) return err("Enter the 6-digit code.");
+    let row: any = await one<any>("SELECT * FROM users WHERE lower(username) = ?", [username]);
+    if (!row) row = await one<any>("SELECT * FROM users WHERE lower(email) = ?", [username]);
+    if (!row || !row.active) return err("No active account matches.", 404);
+    if (row.role !== "member" && row.role !== "reception") {
+      return err("Email sign-in is only available for member and reception accounts.", 403);
+    }
+    const otp = await one<any>(
+      "SELECT * FROM otp_codes WHERE user_id = ? AND used = 0 ORDER BY id DESC LIMIT 1",
+      [row.id],
+    );
+    if (!otp) return err("No code was requested. Request a new code.", 400);
+    if (new Date(otp.expires_at).getTime() < Date.now()) {
+      await run("UPDATE otp_codes SET used = 1 WHERE id = ?", [otp.id]);
+      return err("This code has expired. Request a new code.", 400);
+    }
+    if (Number(otp.tries) >= OTP_MAX_TRIES) {
+      await run("UPDATE otp_codes SET used = 1 WHERE id = ?", [otp.id]);
+      return err("Too many wrong tries. Request a new code.", 429);
+    }
+    if (!verifyPassword(code, otp.code_hash)) {
+      await run("UPDATE otp_codes SET tries = tries + 1 WHERE id = ?", [otp.id]);
+      const left = OTP_MAX_TRIES - (Number(otp.tries) + 1);
+      return err(`Wrong code. ${left} tr${left === 1 ? "y" : "ies"} left.`, 401);
+    }
+    await run("UPDATE otp_codes SET used = 1 WHERE id = ?", [otp.id]);
+    loginAttempts.delete(username);
+    const user: SessionUser = {
+      id: Number(row.id),
+      username: row.username,
+      name: row.name,
+      role: row.role,
+      member_id: row.member_id != null ? Number(row.member_id) : null,
+    };
+    const token = createSessionToken(user);
+    return json({ user: publicUser(user), caps: capabilities(user.role), gym: await getGymInfo() }, 200, {
+      "Set-Cookie": sessionCookie(token),
+    });
   }
 
   /* ---------- auth required ---------- */
@@ -2344,7 +2447,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
   if (method === "GET" && path === "/users") {
     if (!caps.manage_settings) return forbidden();
     return json(
-      await all<any>("SELECT id, username, name, role, member_id, active, created_at FROM users ORDER BY id ASC"),
+      await all<any>("SELECT id, username, name, email, role, member_id, active, created_at FROM users ORDER BY id ASC"),
     );
   }
   if (method === "POST" && path === "/users") {
@@ -2353,10 +2456,12 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const name = String(b.name || "").trim();
     const username = String(b.username || "").trim().toLowerCase();
     const password = String(b.password || "");
+    const email = String(b.email || "").trim();
     const role = String(b.role || "") as Role;
     if (!name) return err("Name is required.");
     if (!/^[a-z0-9._-]{3,30}$/.test(username)) return err("Username must be 3 to 30 characters: letters, numbers, dot, dash, underscore.");
     if (password.length < 6) return err("Password must be at least 6 characters.");
+    if (email && !isEmail(email)) return err("Enter a valid email address.");
     if (!ROLES.includes(role)) return err("Select a valid role.");
     let memberId: number | null = null;
     if (role === "member") {
@@ -2366,10 +2471,11 @@ async function handleInner(req: NextRequest): Promise<Response> {
     }
     const exists = await one<{ id: number }>("SELECT id FROM users WHERE lower(username) = ?", [username]);
     if (exists) return err("That username is already used.");
-    const res = await run("INSERT INTO users (username, password_hash, name, role, member_id, active) VALUES (?, ?, ?, ?, ?, 1)", [
+    const res = await run("INSERT INTO users (username, password_hash, name, email, role, member_id, active) VALUES (?, ?, ?, ?, ?, ?, 1)", [
       username,
       hashPassword(password),
       name,
+      email,
       role,
       memberId,
     ]);
@@ -2386,10 +2492,12 @@ async function handleInner(req: NextRequest): Promise<Response> {
       const b = await body(req);
       const name = b.name !== undefined ? String(b.name).trim() : row.name;
       const username = b.username !== undefined ? String(b.username).trim().toLowerCase() : row.username;
+      const email = b.email !== undefined ? String(b.email).trim() : (row.email || "");
       const role = b.role !== undefined ? String(b.role) : row.role;
       const active = b.active !== undefined ? (b.active ? 1 : 0) : row.active;
       if (!name) return err("Name is required.");
       if (!/^[a-z0-9._-]{3,30}$/.test(username)) return err("Username must be 3 to 30 characters: letters, numbers, dot, dash, underscore.");
+      if (email && !isEmail(email)) return err("Enter a valid email address.");
       if (!ROLES.includes(role as Role)) return err("Select a valid role.");
       const dup = await one<{ id: number }>("SELECT id FROM users WHERE lower(username) = ? AND id <> ?", [username, id]);
       if (dup) return err("That username is already used.");
@@ -2410,9 +2518,10 @@ async function handleInner(req: NextRequest): Promise<Response> {
         if (String(b.password).length < 6) return err("Password must be at least 6 characters.");
         passwordHash = hashPassword(String(b.password));
       }
-      await run("UPDATE users SET name = ?, username = ?, role = ?, member_id = ?, active = ?, password_hash = ? WHERE id = ?", [
+      await run("UPDATE users SET name = ?, username = ?, email = ?, role = ?, member_id = ?, active = ?, password_hash = ? WHERE id = ?", [
         name,
         username,
+        email,
         role,
         memberId,
         active,

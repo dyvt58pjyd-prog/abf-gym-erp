@@ -431,7 +431,11 @@
           <div class="auth-hello">Welcome back</div>
           <div class="auth-sub">${esc(info.tagline || "Staff & member portal")} · Sign in to continue</div>
           <div class="auth-error" id="login-error" ${message ? 'style="display:block"' : ""}>${esc(message)}</div>
-          <form id="login-form" class="form auth-form">
+          <div class="auth-tabs" role="tablist">
+            <button type="button" class="auth-tab on" data-tab="password" id="tab-password">Password</button>
+            <button type="button" class="auth-tab" data-tab="otp" id="tab-otp">Email code</button>
+          </div>
+          <form id="login-form" class="form auth-form auth-panel" data-panel="password">
             <label class="field auth-field"><span>Username</span>
               <div class="auth-input-wrap">${ic.user}<input class="input" name="username" required autocomplete="username" placeholder="e.g. owner" /></div>
             </label>
@@ -440,6 +444,23 @@
             </label>
             <button type="submit" class="btn btn-primary btn-block auth-submit" id="login-btn"><span class="auth-btn-label">Sign In</span></button>
           </form>
+          <div id="otp-panel" class="auth-panel" data-panel="otp" style="display:none">
+            <label class="field auth-field"><span>Username or email</span>
+              <div class="auth-input-wrap">${ic.user}<input class="input" id="otp-username" autocomplete="username" placeholder="e.g. member" /></div>
+            </label>
+            <button type="button" class="btn btn-primary btn-block auth-submit" id="otp-send"><span class="auth-btn-label">Send code</span></button>
+            <div id="otp-step2" style="display:none;margin-top:14px">
+              <div class="otp-boxes" id="otp-boxes">
+                ${Array.from({ length: 6 }, (_, i) => `<input class="otp-box" type="text" inputmode="numeric" maxlength="1" data-idx="${i}" autocomplete="one-time-code" />`).join("")}
+              </div>
+              <div class="otp-status" id="otp-status"></div>
+              <button type="button" class="btn btn-primary btn-block auth-submit" id="otp-verify"><span class="auth-btn-label">Verify &amp; Sign In</span></button>
+              <div class="otp-resend">
+                <span id="otp-timer"></span>
+                <button type="button" class="link-btn" id="otp-resend" disabled>Resend code</button>
+              </div>
+            </div>
+          </div>
           <div class="auth-demo">
             <div class="auth-demo-title">Quick demo logins</div>
             <div class="auth-demo-chips">${DEMO_LOGINS.map(
@@ -506,6 +527,143 @@
         card.classList.add("shake");
         btn.disabled = false;
         btn.classList.remove("loading");
+      }
+    });
+
+    /* ---------- OTP tab ---------- */
+    const tabs = $$(".auth-tab", $("#root"));
+    tabs.forEach((t) => {
+      t.addEventListener("click", () => {
+        tabs.forEach((x) => x.classList.remove("on"));
+        t.classList.add("on");
+        const which = t.dataset.tab;
+        $$(".auth-panel", $("#root")).forEach((p) => {
+          p.style.display = p.dataset.panel === which ? "" : "none";
+        });
+      });
+    });
+
+    const otpUser = $("#otp-username");
+    const otpSend = $("#otp-send");
+    const otpStep2 = $("#otp-step2");
+    const otpBoxes = $$(".otp-box", $("#root"));
+    const otpStatus = $("#otp-status");
+    const otpVerify = $("#otp-verify");
+    const otpResend = $("#otp-resend");
+    const otpTimer = $("#otp-timer");
+    let resendLeft = 0;
+    let timerHandle = null;
+
+    function showOtpError(msg) {
+      otpStatus.textContent = msg;
+      otpStatus.classList.add("err");
+      otpStatus.classList.remove("ok");
+      const card = $("#auth-card");
+      card.classList.remove("shake");
+      void card.offsetWidth;
+      card.classList.add("shake");
+    }
+    function showOtpOk(msg) {
+      otpStatus.textContent = msg;
+      otpStatus.classList.remove("err");
+      otpStatus.classList.add("ok");
+    }
+    function startResendTimer(seconds) {
+      resendLeft = seconds;
+      otpResend.disabled = true;
+      if (timerHandle) clearInterval(timerHandle);
+      const tick = () => {
+        if (resendLeft <= 0) {
+          otpTimer.textContent = "";
+          otpResend.disabled = false;
+          clearInterval(timerHandle);
+          return;
+        }
+        const m = Math.floor(resendLeft / 60);
+        const s = resendLeft % 60;
+        otpTimer.textContent = `Resend in ${m}:${String(s).padStart(2, "0")}`;
+        resendLeft -= 1;
+      };
+      tick();
+      timerHandle = setInterval(tick, 1000);
+    }
+
+    async function requestOtp() {
+      const username = (otpUser.value || "").trim();
+      if (!username) { showOtpError("Enter your username or email."); return; }
+      otpSend.disabled = true;
+      otpSend.classList.add("loading");
+      try {
+        const r = await api("/auth/otp/request", { method: "POST", body: { username } });
+        otpStep2.style.display = "";
+        showOtpOk(r.message || "Code sent.");
+        otpBoxes.forEach((b) => (b.value = ""));
+        otpBoxes[0].focus();
+        startResendTimer(60);
+      } catch (err) {
+        showOtpError(err.message);
+      } finally {
+        otpSend.disabled = false;
+        otpSend.classList.remove("loading");
+      }
+    }
+    otpSend.addEventListener("click", requestOtp);
+    otpResend.addEventListener("click", requestOtp);
+
+    // box input handling
+    otpBoxes.forEach((box, i) => {
+      box.addEventListener("input", (e) => {
+        const v = (e.target.value || "").replace(/\D/g, "").slice(0, 1);
+        e.target.value = v;
+        if (v) {
+          e.target.classList.add("filled");
+          if (i < otpBoxes.length - 1) otpBoxes[i + 1].focus();
+        } else {
+          e.target.classList.remove("filled");
+        }
+      });
+      box.addEventListener("keydown", (e) => {
+        if (e.key === "Backspace" && !box.value && i > 0) {
+          otpBoxes[i - 1].focus();
+          otpBoxes[i - 1].value = "";
+          otpBoxes[i - 1].classList.remove("filled");
+        }
+        if (e.key === "ArrowLeft" && i > 0) otpBoxes[i - 1].focus();
+        if (e.key === "ArrowRight" && i < otpBoxes.length - 1) otpBoxes[i + 1].focus();
+      });
+      box.addEventListener("paste", (e) => {
+        e.preventDefault();
+        const text = (e.clipboardData || window.clipboardData).getData("text").replace(/\D/g, "").slice(0, 6);
+        if (!text) return;
+        text.split("").forEach((ch, idx) => {
+          if (otpBoxes[idx]) {
+            otpBoxes[idx].value = ch;
+            otpBoxes[idx].classList.add("filled");
+          }
+        });
+        const next = Math.min(text.length, 5);
+        otpBoxes[next].focus();
+      });
+    });
+
+    otpVerify.addEventListener("click", async () => {
+      const username = (otpUser.value || "").trim();
+      const code = otpBoxes.map((b) => b.value || "").join("");
+      if (!username) { showOtpError("Enter your username or email."); return; }
+      if (code.length !== 6) { showOtpError("Enter the 6-digit code."); return; }
+      otpVerify.disabled = true;
+      otpVerify.classList.add("loading");
+      try {
+        await api("/auth/otp/verify", { method: "POST", body: { username, code } });
+        if (timerHandle) clearInterval(timerHandle);
+        await boot();
+      } catch (err) {
+        showOtpError(err.message);
+        otpBoxes.forEach((b) => { b.value = ""; b.classList.remove("filled"); });
+        otpBoxes[0].focus();
+      } finally {
+        otpVerify.disabled = false;
+        otpVerify.classList.remove("loading");
       }
     });
   }
@@ -4482,6 +4640,7 @@
             <label class="field"><span>Display name *</span><input class="input" name="name" required value="${esc(user?.name || "")}" /></label>
             <label class="field"><span>Username *</span><input class="input" name="username" required value="${esc(user?.username || "")}" placeholder="e.g. reception1" autocomplete="off" /></label>
           </div>
+          <label class="field"><span>Email (for email sign-in)</span><input class="input" type="email" name="email" value="${esc(user?.email || "")}" placeholder="name@example.com" autocomplete="off" /></label>
           <div class="form-row">
             <label class="field"><span>Role *</span><select class="input select" name="role" id="user-role">${options(roleOpts, user?.role || "reception")}</select></label>
             <label class="field"><span>${isEdit ? "New password (optional)" : "Password *"}</span><input class="input" type="password" name="password" ${isEdit ? "" : "required"} minlength="6" autocomplete="new-password" placeholder="${isEdit ? "Leave empty to keep current" : "At least 6 characters"}" /></label>
@@ -4503,6 +4662,7 @@
         const payload = {
           name: String(fd.get("name") || "").trim(),
           username: String(fd.get("username") || "").trim().toLowerCase(),
+          email: String(fd.get("email") || "").trim(),
           role: String(fd.get("role") || "reception"),
           password: String(fd.get("password") || ""),
           member_id: fd.get("member_id") ? Number(fd.get("member_id")) : null,
