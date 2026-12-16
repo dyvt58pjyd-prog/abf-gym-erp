@@ -6,9 +6,12 @@ Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on
 ## Features
 
 - **Login with roles:** owner, reception, trainer, member, store manager, auditor (read-only). Each role sees only its own pages and actions.
+- **Notifications bell:** shows memberships expiring soon or expired, leads to follow up, and low stock.
+- **Animated interface:** page and card transitions, count-up numbers, growing charts, staggered tables, modal and toast motion, animated login screen. It slows down for users who turn on reduced motion.
 - **Account page:** every user can see their profile and change their own password.
 - **Dashboard:** active members, monthly revenue, today's check-ins, expiring memberships, 6-month revenue chart, recent payments, announcements, low-stock warning.
-- **Members:** add, edit, delete, search, filter, renew. Auto expiry date from the plan. QR pass per member. Body progress tracking (weight, body fat, chest, waist, arms, notes) with history per member.
+- **Members:** add, edit, delete, search, filter, renew. Auto expiry date from the plan. QR pass per member. Body progress tracking (weight, body fat, chest, waist, arms, notes) with history per member and a trend chart. Export the member list as a CSV file.
+- **Leads (owner, reception):** track enquiries from first call to joining. Status (new, contacted, trial, joined, lost), source, follow-up date with overdue warning, call link, and one-click convert to a member.
 - **Plans:** membership plans with price, duration, monthly rate and member count.
 - **Payments:** ledger, manual payments, auto invoice numbers, printable receipts. Expenses register (rent, salary, electricity, repairs and more).
 - **Attendance:** manual check-in and check-out, QR pass check-in, live "inside now" count. Expired or frozen members are blocked.

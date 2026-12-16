@@ -257,6 +257,17 @@ const SCHEMA = [
     notes TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone TEXT DEFAULT '',
+    goal TEXT DEFAULT 'general_fitness',
+    source TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    follow_up TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
 ];
 
 /* ------------------------------- seed ------------------------------- */
@@ -447,6 +458,25 @@ async function seed() {
     await ex("Electricity bill", "Electricity", 4200, "UPI", addDays(todayStr(), -6));
     await ex("Trainer salary — Rahul", "Salary", 12000, "Bank", addDays(todayStr(), -4));
     await ex("Rowing machine service", "Maintenance", 1800, "Cash", addDays(todayStr(), -10));
+  }
+
+  const leadCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM leads");
+  if (Number(leadCount?.n ?? 0) === 0) {
+    const lt = todayStr();
+    const lead = (name: string, phone: string, goal: string, source: string, status: string, followUp: string, notes = "") =>
+      run("INSERT INTO leads (name, phone, goal, source, status, follow_up, notes) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+        name,
+        phone,
+        goal,
+        source,
+        status,
+        followUp,
+        notes,
+      ]);
+    await lead("Nikhil Joshi", "98230 44556", "fat_loss", "Instagram", "new", lt, "Wants to join after office hours.");
+    await lead("Pooja Sharma", "98500 12345", "general_fitness", "Walk-in", "contacted", addDays(lt, 2), "Asked about the quarterly plan.");
+    await lead("Sahil Verma", "98900 77881", "muscle_gain", "Referral", "trial", addDays(lt, 1), "Trial started. Friend of Rohan Mehta.");
+    await lead("Meera Iyer", "97650 33221", "general_fitness", "Facebook", "lost", "", "Moved to another city.");
   }
 
   const progressCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM progress");

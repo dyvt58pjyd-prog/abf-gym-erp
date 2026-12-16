@@ -31,6 +31,7 @@ async function body(req: Request): Promise<any> {
 
 const METHODS = ["Cash", "UPI", "Card", "Bank"];
 const ROLES: Role[] = ["owner", "reception", "trainer", "member", "store", "auditor"];
+const LEAD_STATUSES = ["new", "contacted", "trial", "joined", "lost"];
 const pickMethod = (m: unknown) => (METHODS.includes(String(m)) ? String(m) : "Cash");
 
 const isDate = (s: unknown): s is string =>
@@ -452,6 +453,26 @@ async function handleInner(req: NextRequest): Promise<Response> {
     }
     if (status !== "all") rows = rows.filter((m) => m.eff_status === status);
     return json(rows);
+  }
+
+  if (method === "GET" && path === "/members/export/csv") {
+    if (isMember) return forbidden();
+    const rows = await memberRows();
+    const cols = ["Name", "Phone", "Email", "Gender", "Plan", "Start date", "Expiry date", "Status", "Referred by", "Notes"];
+    const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = [
+      cols.join(","),
+      ...rows.map((m: any) =>
+        [m.name, m.phone, m.email, m.gender, m.plan_name || "", m.start_date, m.expiry_date, m.eff_status, m.referred_by, m.notes].map(cell).join(","),
+      ),
+    ].join("\n");
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="abf-members-${todayStr()}.csv"`,
+      },
+    });
   }
 
   if (method === "POST" && path === "/members") {
@@ -1049,6 +1070,127 @@ async function handleInner(req: NextRequest): Promise<Response> {
     await run("UPDATE products SET stock = stock - ? WHERE id = ?", [qty, prod.id]);
     await audit(user, "store", `Sold ${qty} x ${prod.name} for ₹${total}`);
     return json({ ok: true, total }, 201);
+  }
+
+  /* =============================== LEADS ============================== */
+  if (method === "GET" && path === "/leads") {
+    if (isMember) return forbidden();
+    return json(await all<any>("SELECT * FROM leads ORDER BY id DESC"));
+  }
+  if (method === "POST" && path === "/leads") {
+    if (!caps.manage_members) return forbidden();
+    const b = await body(req);
+    const name = String(b.name || "").trim();
+    if (!name) return err("Name is required.");
+    const status = LEAD_STATUSES.includes(b.status) ? b.status : "new";
+    const res = await run(
+      "INSERT INTO leads (name, phone, goal, source, status, follow_up, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [
+        name,
+        String(b.phone || "").trim(),
+        normalizeGoal(String(b.goal || "general_fitness")),
+        String(b.source || "").trim(),
+        status,
+        isDate(b.follow_up) ? b.follow_up : "",
+        String(b.notes || "").trim(),
+      ],
+    );
+    await audit(user, "lead", `Added lead ${name}`);
+    return json({ id: res.id }, 201);
+  }
+  const leadMatch = path.match(/^\/leads\/(\d+)$/);
+  if (leadMatch) {
+    if (!caps.manage_members) return forbidden();
+    const id = Number(leadMatch[1]);
+    const row = await one<any>("SELECT * FROM leads WHERE id = ?", [id]);
+    if (!row) return notFound();
+    if (method === "PUT") {
+      const b = await body(req);
+      const name = b.name !== undefined ? String(b.name).trim() : row.name;
+      if (!name) return err("Name is required.");
+      await run("UPDATE leads SET name = ?, phone = ?, goal = ?, source = ?, status = ?, follow_up = ?, notes = ? WHERE id = ?", [
+        name,
+        b.phone !== undefined ? String(b.phone).trim() : row.phone,
+        b.goal !== undefined ? normalizeGoal(String(b.goal)) : row.goal,
+        b.source !== undefined ? String(b.source).trim() : row.source,
+        b.status !== undefined ? (LEAD_STATUSES.includes(b.status) ? b.status : row.status) : row.status,
+        b.follow_up !== undefined ? (isDate(b.follow_up) ? b.follow_up : "") : row.follow_up,
+        b.notes !== undefined ? String(b.notes).trim() : row.notes,
+        id,
+      ]);
+      await audit(user, "lead", `Updated lead ${name}`);
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await run("DELETE FROM leads WHERE id = ?", [id]);
+      await audit(user, "lead", `Deleted lead ${row.name}`);
+      return json({ ok: true });
+    }
+  }
+
+  /* ========================== NOTIFICATIONS ========================== */
+  if (method === "GET" && path === "/notifications") {
+    if (isMember) return json({ items: [], count: 0 });
+    const t = todayStr();
+    const items: { kind: string; title: string; sub: string; href: string }[] = [];
+    if (user.role !== "store") {
+      const members = await memberRows();
+      const expiring = members
+        .filter((m) => m.eff_status === "active" && m.expiry_date <= addDays(t, 7))
+        .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+      for (const m of expiring.slice(0, 5)) {
+        items.push({
+          kind: "expiring",
+          title: `${m.name} expires ${m.days_left <= 0 ? "today" : `in ${m.days_left} day${m.days_left === 1 ? "" : "s"}`}`,
+          sub: String(m.plan_name || "No plan"),
+          href: "#/members",
+        });
+      }
+      if (expiring.length > 5) {
+        items.push({ kind: "expiring", title: `+${expiring.length - 5} more memberships expiring soon`, sub: "Next 7 days", href: "#/members" });
+      }
+      const expiredCount = members.filter((m) => m.eff_status === "expired").length;
+      if (expiredCount) {
+        items.push({
+          kind: "expired",
+          title: `${expiredCount} membership${expiredCount === 1 ? "" : "s"} expired`,
+          sub: "Call the member to renew",
+          href: "#/members",
+        });
+      }
+      if (caps.manage_members) {
+        const leads = await all<any>("SELECT * FROM leads ORDER BY id DESC");
+        const open = leads.filter((l) => l.status !== "joined" && l.status !== "lost");
+        const fresh = open.filter((l) => l.status === "new").length;
+        if (fresh) {
+          items.push({
+            kind: "lead",
+            title: `${fresh} new enquir${fresh === 1 ? "y" : "ies"}`,
+            sub: "Call them today",
+            href: "#/leads",
+          });
+        }
+        const due = open.filter((l) => l.follow_up && l.follow_up <= t);
+        for (const l of due.slice(0, 5)) {
+          items.push({
+            kind: "lead",
+            title: `Follow up with ${l.name}`,
+            sub: `${l.follow_up < t ? `Overdue since ${l.follow_up}` : "Today"}${l.phone ? ` · ${l.phone}` : ""}`,
+            href: "#/leads",
+          });
+        }
+      }
+    }
+    const lowStock = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM products WHERE active = 1 AND stock <= 5"))?.n ?? 0);
+    if (lowStock) {
+      items.push({
+        kind: "stock",
+        title: `${lowStock} product${lowStock === 1 ? "" : "s"} low on stock`,
+        sub: "5 units or less in the store",
+        href: "#/store",
+      });
+    }
+    return json({ items, count: items.length });
   }
 
   /* ============================== EXPENSES ============================ */

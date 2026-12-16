@@ -35,13 +35,18 @@
     wallet: svg('<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>'),
     user: svg('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
     activity: svg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'),
+    bell: svg('<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>'),
+    target: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'),
+    download: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>'),
+    trend: svg('<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
+    phone: svg('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92Z"/>'),
   };
 
   /* ------------------------------ helpers ----------------------------- */
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-  const state = { me: null, caps: {}, gym: {}, members: [], payments: [], plansPage: [], wk: [], dt: [], expenses: [] };
+  const state = { me: null, caps: {}, gym: {}, members: [], payments: [], plansPage: [], wk: [], dt: [], expenses: [], leads: [], notifications: [] };
 
   const moneyFmt = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
   const fmtMoney = (n) => moneyFmt.format(Number(n) || 0);
@@ -133,15 +138,45 @@
   function chartBars(series, compact = false) {
     const max = Math.max(1, ...series.map((s) => Number(s.total) || 0));
     return `<div class="chart-bars ${compact ? "compact" : ""}">${series
-      .map((s) => {
+      .map((s, i) => {
         const h = Math.max(4, Math.round(((Number(s.total) || 0) / max) * 100));
-        return `<div class="bar-col" title="${esc(s.label)}: ${fmtMoney(s.total)}">
+        return `<div class="bar-col" title="${esc(s.label)}: ${fmtMoney(s.total)}" style="animation-delay:${i * 40}ms">
           ${compact ? "" : `<div class="bar-val">${shortMoney(s.total)}</div>`}
-          <div class="bar-track"><div class="bar" style="height:${h}%"></div></div>
+          <div class="bar-track"><div class="bar" style="height:${h}%;animation-delay:${i * 55}ms"></div></div>
           <div class="bar-label">${esc(s.label)}</div>
         </div>`;
       })
       .join("")}</div>`;
+  }
+
+  /* --------------------------- animations ----------------------------- */
+  const reduceMotion = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function animateCounters() {
+    if (reduceMotion()) return;
+    $$(".stat-value").forEach((el) => {
+      const raw = el.textContent.trim();
+      const m = raw.match(/^(-?₹?)([\d,]+(?:\.\d+)?)(.*)$/);
+      if (!m) return;
+      const prefix = m[1];
+      const end = Number(m[2].replace(/,/g, ""));
+      const suffix = m[3];
+      if (!isFinite(end) || end === 0) return;
+      const money = raw.includes("₹");
+      const neg = prefix.startsWith("-");
+      const first = raw.replace(/^[\d,]+/, "0");
+      const fmt = (v) => (money ? `${neg ? "-" : ""}₹${Math.round(Math.abs(v)).toLocaleString("en-IN")}` : `${neg ? "-" : ""}${Math.round(Math.abs(v)).toLocaleString("en-IN")}${suffix}`);
+      const t0 = performance.now();
+      const dur = 750;
+      el.textContent = fmt(0);
+      const step = (t) => {
+        const p = Math.min(1, (t - t0) / dur);
+        const e = 1 - Math.pow(1 - p, 3);
+        el.textContent = fmt(end * e);
+        if (p < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
   }
 
   /* ------------------------------- api -------------------------------- */
@@ -207,8 +242,17 @@
   }
 
   function closeModal() {
-    $("#modal-root").innerHTML = "";
+    const root = $("#modal-root");
+    const backdrop = root && root.querySelector(".modal-backdrop");
     document.body.style.overflow = "";
+    if (!backdrop) {
+      if (root) root.innerHTML = "";
+      return;
+    }
+    backdrop.classList.add("closing");
+    setTimeout(() => {
+      if (root && backdrop.parentNode === root) root.innerHTML = "";
+    }, 150);
   }
 
   document.addEventListener("keydown", (e) => {
@@ -305,6 +349,7 @@
   const NAV = [
     { id: "dashboard", label: "Dashboard", icon: ic.grid, roles: ["owner", "reception", "trainer", "member", "auditor"] },
     { id: "members", label: "Members", memberLabel: "My Profile", icon: ic.users, roles: ["owner", "reception", "trainer", "member", "auditor"] },
+    { id: "leads", label: "Leads", icon: ic.target, roles: ["owner", "reception"] },
     { id: "plans", label: "Plans", icon: ic.tag, roles: ["owner", "reception", "auditor"] },
     { id: "payments", label: "Payments", icon: ic.card, roles: ["owner", "reception", "member", "auditor"] },
     { id: "attendance", label: "Attendance", icon: ic.calendarCheck, roles: ["owner", "reception", "trainer", "member"] },
@@ -352,9 +397,9 @@
 
   function renderNav(page) {
     $("#nav").innerHTML = allowedNav()
-      .map((n) => {
+      .map((n, i) => {
         const label = isMember() && n.memberLabel ? n.memberLabel : n.label;
-        return `<a class="nav-item ${n.id === page ? "active" : ""}" href="#/${n.id}"><span class="nav-icon">${n.icon}</span><span>${label}</span></a>`;
+        return `<a class="nav-item ${n.id === page ? "active" : ""}" href="#/${n.id}" style="animation-delay:${i * 30}ms"><span class="nav-icon">${n.icon}</span><span>${label}</span></a>`;
       })
       .join("");
   }
@@ -366,13 +411,68 @@
         <h1>${esc(title)}</h1>
       </div>
       <div class="topbar-actions">${actions}
+        <div class="notif-wrap" id="notif-wrap">
+          <button type="button" class="icon-btn bell-btn" id="bell-btn" title="Notifications" aria-label="Notifications">${ic.bell}<span class="bell-badge" id="bell-badge" hidden></span></button>
+          <div class="notif-panel" id="notif-panel" hidden></div>
+        </div>
         <button type="button" class="icon-btn" data-logout title="Sign out" aria-label="Sign out">${ic.logout}</button>
       </div>`;
+    const btn = $("#bell-btn");
+    const panel = $("#notif-panel");
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (panel.hasAttribute("hidden")) {
+        panel.removeAttribute("hidden");
+        btn.classList.add("active");
+      } else {
+        panel.setAttribute("hidden", "");
+        btn.classList.remove("active");
+      }
+    });
+    panel.addEventListener("click", (e) => {
+      const item = e.target.closest("[data-notif-href]");
+      if (!item) return;
+      panel.setAttribute("hidden", "");
+      btn.classList.remove("active");
+      location.hash = item.dataset.notifHref;
+    });
+    refreshNotifications();
+  }
+
+  async function refreshNotifications() {
+    if (!state.me || isMember()) return;
+    let data;
+    try {
+      data = await api("/notifications");
+    } catch {
+      return;
+    }
+    state.notifications = data.items || [];
+    const badge = $("#bell-badge");
+    const panel = $("#notif-panel");
+    if (!badge || !panel) return;
+    if (state.notifications.length) {
+      badge.textContent = state.notifications.length > 9 ? "9+" : String(state.notifications.length);
+      badge.removeAttribute("hidden");
+    } else {
+      badge.setAttribute("hidden", "");
+    }
+    panel.innerHTML = state.notifications.length
+      ? `<div class="notif-head">Notifications</div><div class="notif-list">${state.notifications
+          .map(
+            (n) => `<button type="button" class="notif-item" data-notif-href="${esc(n.href)}">
+              <span class="notif-dot notif-${esc(n.kind)}"></span>
+              <span class="notif-text"><span class="notif-title">${esc(n.title)}</span><span class="notif-sub">${esc(n.sub)}</span></span>
+            </button>`,
+          )
+          .join("")}</div>`
+      : `<div class="notif-head">Notifications</div><div class="notif-empty">All clear. Nothing needs your attention.</div>`;
   }
 
   const routes = {
     dashboard: renderDashboard,
     members: renderMembers,
+    leads: renderLeads,
     plans: renderPlans,
     payments: renderPayments,
     attendance: renderAttendance,
@@ -395,14 +495,24 @@
     if (!state.me) return;
     const page = currentRoute();
     renderNav(page);
+    document.body.classList.add("is-loading");
+    const stage = $("#page");
+    if (stage) {
+      stage.style.animation = "none";
+      void stage.offsetWidth;
+      stage.style.animation = "";
+    }
     try {
       await routes[page]();
+      animateCounters();
     } catch (e) {
       const pageEl = $("#page");
       if (pageEl) {
         pageEl.innerHTML = `<div class="card"><div class="empty-state">${ic.calendar}<h3>Could not load this page</h3><p>${esc(e.message)}</p></div></div>`;
       }
       toast(e.message, "err");
+    } finally {
+      document.body.classList.remove("is-loading");
     }
   }
 
@@ -556,6 +666,173 @@
       ${announcementList(d.announcements)}`;
   }
 
+  /* =============================== LEADS ============================== */
+  const LEAD_STATUS = [
+    { value: "new", label: "New" },
+    { value: "contacted", label: "Contacted" },
+    { value: "trial", label: "Trial" },
+    { value: "joined", label: "Joined" },
+    { value: "lost", label: "Lost" },
+  ];
+  const LEAD_SOURCES = ["Walk-in", "Referral", "Instagram", "Facebook", "Google", "WhatsApp", "Other"];
+
+  async function renderLeads() {
+    const canManage = !!state.caps.manage_members;
+    setTopbar("Leads", longDate(), canManage ? `<button class="btn btn-primary" id="add-lead">${ic.plus} Add Lead</button>` : "");
+    const rows = await api("/leads");
+    state.leads = rows;
+    const t = todayISO();
+    const open = rows.filter((l) => l.status !== "joined" && l.status !== "lost");
+    const counts = {
+      new: rows.filter((l) => l.status === "new").length,
+      due: open.filter((l) => l.follow_up && l.follow_up <= t).length,
+      trial: rows.filter((l) => l.status === "trial").length,
+      joined: rows.filter((l) => l.status === "joined").length,
+    };
+    const filter = state.leadFilter || "all";
+    const visible =
+      filter === "all"
+        ? rows
+        : filter === "due"
+          ? open.filter((l) => l.follow_up && l.follow_up <= t)
+          : rows.filter((l) => l.status === filter);
+
+    const filters = [
+      { v: "all", l: `All (${rows.length})` },
+      ...LEAD_STATUS.map((s) => ({ v: s.value, l: `${s.label} (${rows.filter((l) => l.status === s.value).length})` })),
+      { v: "due", l: `Due (${counts.due})` },
+    ];
+
+    const tableHtml = visible.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Lead</th><th>Goal</th><th>Source</th><th>Status</th><th>Follow-Up</th><th class="ta-right">Actions</th></tr></thead>
+          <tbody>${visible
+            .map((l) => {
+              const isOpen = l.status !== "joined" && l.status !== "lost";
+              const overdue = l.follow_up && l.follow_up < t && isOpen;
+              return `<tr>
+                <td><div class="member-cell">${avatar(l.name)}<div><div class="cell-name">${esc(l.name)}</div><div class="cell-sub">${esc(l.phone || "No phone")}</div></div></div></td>
+                <td>${esc(goalLabel(l.goal))}</td>
+                <td>${l.source ? `<span class="chip">${esc(l.source)}</span>` : `<span class="muted">—</span>`}</td>
+                <td>${pill(l.status, LEAD_STATUS.find((s) => s.value === l.status)?.label || cap(l.status))}</td>
+                <td class="nowrap">${l.follow_up ? `<div>${fmtDate(l.follow_up)}</div>${overdue ? `<div class="cell-sub neg">Overdue</div>` : l.follow_up === t && isOpen ? `<div class="cell-sub warn">Today</div>` : ""}` : `<span class="muted">—</span>`}</td>
+                <td class="ta-right"><div class="row-actions">
+                  ${canManage && isOpen ? `<button class="btn btn-primary btn-sm" data-convert="${l.id}">Convert</button>` : ""}
+                  ${l.phone ? `<a class="icon-btn" href="tel:${esc(String(l.phone).replace(/\s+/g, ""))}" title="Call ${esc(l.name)}" aria-label="Call ${esc(l.name)}">${ic.phone}</a>` : ""}
+                  ${canManage ? `<button class="icon-btn" data-edit-lead="${l.id}" title="Edit lead" aria-label="Edit lead">${ic.edit}</button><button class="icon-btn danger" data-del-lead="${l.id}" title="Delete lead" aria-label="Delete lead">${ic.trash}</button>` : ""}
+                </div></td>
+              </tr>`;
+            })
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-state">${ic.target}<h3>No leads here</h3><p>Add an enquiry when someone asks about the gym. Follow up, then convert them to a member.</p>${canManage ? `<button class="btn btn-primary" id="empty-add-lead">${ic.plus} Add Lead</button>` : ""}</div>`;
+
+    $("#page").innerHTML = `
+      <section class="stats-grid">
+        ${statCard("New Enquiries", counts.new, ic.bell, "Waiting for a first call")}
+        ${statCard("Follow-Ups Due", counts.due, ic.clock, "Open leads due today or overdue")}
+        ${statCard("On Trial", counts.trial, ic.activity, "Trying the gym now")}
+        ${statCard("Joined", counts.joined, ic.check, "Converted to members")}
+      </section>
+      <section class="card" id="leads-card">
+        <div class="toolbar">
+          <div class="chip-row">${filters.map((f) => `<button type="button" class="chip filter-chip ${filter === f.v ? "on" : ""}" data-lead-filter="${f.v}">${esc(f.l)}</button>`).join("")}</div>
+          <div class="toolbar-info"><strong>${rows.length}</strong> lead${rows.length === 1 ? "" : "s"}</div>
+        </div>
+        <div id="leads-table">${tableHtml}</div>
+      </section>`;
+
+    const addBtn = $("#add-lead");
+    if (addBtn) addBtn.addEventListener("click", () => openLeadModal());
+    const findLead = (id) => rows.find((l) => l.id === Number(id));
+    $("#leads-card").addEventListener("click", (e) => {
+      const f = e.target.closest("[data-lead-filter]");
+      if (f) {
+        state.leadFilter = f.dataset.leadFilter;
+        render();
+        return;
+      }
+      const conv = e.target.closest("[data-convert]");
+      const edit = e.target.closest("[data-edit-lead]");
+      const del = e.target.closest("[data-del-lead]");
+      if (conv) {
+        const l = findLead(conv.dataset.convert);
+        if (l) openMemberModal(null, l);
+      } else if (edit) {
+        const l = findLead(edit.dataset.editLead);
+        if (l) openLeadModal(l);
+      } else if (del) {
+        const l = findLead(del.dataset.delLead);
+        if (l) {
+          confirmModal({
+            title: "Delete Lead",
+            message: `Delete lead <strong>${esc(l.name)}</strong>?`,
+            confirmLabel: "Delete Lead",
+            onConfirm: async () => {
+              await api(`/leads/${l.id}`, { method: "DELETE" });
+              closeModal();
+              toast("Lead deleted.");
+              await render();
+            },
+          });
+        }
+      } else if (e.target.closest("#empty-add-lead")) {
+        openLeadModal();
+      }
+    });
+  }
+
+  function openLeadModal(lead = null) {
+    const isEdit = !!lead;
+    const modal = openModal({
+      title: isEdit ? "Edit Lead" : "Add Lead",
+      subtitle: "New gym enquiry",
+      body: `<form id="lead-form" class="form">
+        <div class="form-row">
+          <label class="field"><span>Full name *</span><input class="input" name="name" required value="${esc(lead?.name || "")}" placeholder="e.g. Nikhil Joshi" /></label>
+          <label class="field"><span>Phone</span><input class="input" name="phone" value="${esc(lead?.phone || "")}" placeholder="e.g. 98230 44556" /></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Goal</span><select class="input select" name="goal">${options(GOALS, lead?.goal || "general_fitness")}</select></label>
+          <label class="field"><span>Source</span><select class="input select" name="source">${options(LEAD_SOURCES.map((s) => ({ value: s, label: s })), lead?.source || "Walk-in")}</select></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Status</span><select class="input select" name="status">${options(LEAD_STATUS, lead?.status || "new")}</select></label>
+          <label class="field"><span>Follow-up date</span><input class="input" type="date" name="follow_up" value="${esc(lead?.follow_up || "")}" /></label>
+        </div>
+        <label class="field"><span>Notes</span><textarea class="input" name="notes" rows="2" placeholder="Optional">${esc(lead?.notes || "")}</textarea></label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Add Lead"}</button>
+        </div>
+      </form>`,
+    });
+    const form = $("#lead-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = {
+        name: String(fd.get("name") || "").trim(),
+        phone: String(fd.get("phone") || "").trim(),
+        goal: String(fd.get("goal") || "general_fitness"),
+        source: String(fd.get("source") || ""),
+        status: String(fd.get("status") || "new"),
+        follow_up: String(fd.get("follow_up") || ""),
+        notes: String(fd.get("notes") || "").trim(),
+      };
+      try {
+        if (isEdit) await api(`/leads/${lead.id}`, { method: "PUT", body: payload });
+        else await api("/leads", { method: "POST", body: payload });
+        closeModal();
+        toast(isEdit ? "Lead updated." : "Lead added.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
   /* ================================ PLANS ============================== */
   async function renderPlans() {
     setTopbar("Plans", longDate(), state.caps.manage_plans ? `<button class="btn btn-primary" id="add-plan">${ic.plus} Add Plan</button>` : "");
@@ -664,7 +941,12 @@
   /* =============================== MEMBERS ============================= */
   async function renderMembers() {
     const canManage = !!state.caps.manage_members;
-    setTopbar(isMember() ? "My Profile" : "Members", longDate(), canManage ? `<button class="btn btn-primary" id="add-member">${ic.plus} Add Member</button>` : "");
+    const topActions = isMember()
+      ? ""
+      : `<a class="btn btn-ghost" href="/api/members/export/csv" download title="Download the member list as a CSV file">${ic.download} Export CSV</a>${
+          canManage ? `<button class="btn btn-primary" id="add-member">${ic.plus} Add Member</button>` : ""
+        }`;
+    setTopbar(isMember() ? "My Profile" : "Members", longDate(), topActions);
     $("#page").innerHTML = `
       <section class="card">
         ${
@@ -841,10 +1123,47 @@
           <div class="modal-actions"><button type="submit" class="btn btn-primary">${ic.plus} Add Measurement</button></div>
         </form>`
       : "";
+    const metrics = [
+      { key: "weight", label: "Weight", unit: "kg" },
+      { key: "body_fat", label: "Body fat", unit: "%" },
+      { key: "waist", label: "Waist", unit: "cm" },
+      { key: "chest", label: "Chest", unit: "cm" },
+      { key: "arms", label: "Arms", unit: "cm" },
+    ];
+    let chartHtml = "";
+    for (const mt of metrics) {
+      const pts = rows
+        .filter((r) => r[mt.key] != null)
+        .map((r) => ({ d: r.date, v: Number(r[mt.key]) }))
+        .sort((a, b) => String(a.d).localeCompare(String(b.d)));
+      if (pts.length < 2) continue;
+      const W = 560, H = 150, padX = 24, padY = 22;
+      const min = Math.min(...pts.map((p) => p.v)), max = Math.max(...pts.map((p) => p.v));
+      const span = max - min || 1;
+      const xy = pts.map((p, i) => [padX + (i * (W - padX * 2)) / (pts.length - 1), padY + (1 - (p.v - min) / span) * (H - padY * 2)]);
+      const line = xy.map((c, i) => `${i ? "L" : "M"}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(" ");
+      const area = `${line} L${xy[xy.length - 1][0].toFixed(1)},${H - 8} L${xy[0][0].toFixed(1)},${H - 8} Z`;
+      const first = pts[0].v, last = pts[pts.length - 1].v;
+      const diff = last - first;
+      const good = mt.key === "weight" || mt.key === "body_fat" || mt.key === "waist" ? diff <= 0 : diff >= 0;
+      chartHtml = `<div class="spark-card">
+        <div class="spark-head">
+          <div><div class="spark-label">${mt.label} trend</div><div class="spark-range">${esc(fmtDate(pts[0].d))} → ${esc(fmtDate(pts[pts.length - 1].d))}</div></div>
+          <div class="spark-now"><strong>${esc(last)}</strong> ${mt.unit} <span class="spark-delta ${diff === 0 ? "" : good ? "good" : "bad"}">${diff > 0 ? "+" : ""}${diff.toFixed(1)} ${mt.unit}</span></div>
+        </div>
+        <svg class="spark" viewBox="0 0 ${W} ${H}" aria-label="${mt.label} trend">
+          <defs><linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#e50914" stop-opacity="0.35"/><stop offset="100%" stop-color="#e50914" stop-opacity="0"/></linearGradient></defs>
+          <path d="${area}" fill="url(#sparkFill)" class="spark-area"/>
+          <path d="${line}" fill="none" stroke="#ff2d3d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" pathLength="1" class="spark-line"/>
+          ${xy.map((c) => `<circle cx="${c[0].toFixed(1)}" cy="${c[1].toFixed(1)}" r="4.5" class="spark-dot"/>`).join("")}
+        </svg>
+      </div>`;
+      break;
+    }
     const modal = openModal({
       title: "Body Progress",
       subtitle: `${member.name} · measurements history`,
-      body: `<div class="progress-list">${list}</div>${formHtml}`,
+      body: `${chartHtml}<div class="progress-list">${list}</div>${formHtml}`,
     });
     const formEl = $("#progress-form", modal);
     if (formEl) {
@@ -885,7 +1204,7 @@
     });
   }
 
-  async function openMemberModal(member = null) {
+  async function openMemberModal(member = null, lead = null) {
     let plans;
     try {
       plans = await api("/plans");
@@ -903,8 +1222,8 @@
     const body = `
       <form id="member-form" class="form">
         <div class="form-row">
-          <label class="field"><span>Full name *</span><input class="input" name="name" required placeholder="e.g. Aarav Sharma" value="${esc(member?.name || "")}" /></label>
-          <label class="field"><span>Phone *</span><input class="input" name="phone" required placeholder="e.g. 98200 11223" value="${esc(member?.phone || "")}" /></label>
+          <label class="field"><span>Full name *</span><input class="input" name="name" required placeholder="e.g. Aarav Sharma" value="${esc(member?.name || lead?.name || "")}" /></label>
+          <label class="field"><span>Phone *</span><input class="input" name="phone" required placeholder="e.g. 98200 11223" value="${esc(member?.phone || lead?.phone || "")}" /></label>
         </div>
         <div class="form-row">
           <label class="field"><span>Email</span><input class="input" type="email" name="email" placeholder="Optional" value="${esc(member?.email || "")}" /></label>
@@ -940,7 +1259,7 @@
               </div>`
         }
         <label class="field"><span>Referred by</span><input class="input" name="referred_by" placeholder="Optional — who sent them?" value="${esc(member?.referred_by || "")}" /></label>
-        <label class="field"><span>Notes</span><textarea class="input" name="notes" rows="2" placeholder="Optional notes">${esc(member?.notes || "")}</textarea></label>
+        <label class="field"><span>Notes</span><textarea class="input" name="notes" rows="2" placeholder="Optional notes">${esc(member?.notes || (lead ? `Goal: ${goalLabel(lead.goal)}${lead.notes ? " · " + lead.notes : ""}` : ""))}</textarea></label>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
           <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Add Member"}</button>
@@ -948,8 +1267,8 @@
       </form>`;
 
     const modal = openModal({
-      title: isEdit ? "Edit Member" : "Add Member",
-      subtitle: isEdit ? "Update member details" : "Register a new gym member",
+      title: isEdit ? "Edit Member" : lead ? "Convert Lead to Member" : "Add Member",
+      subtitle: isEdit ? "Update member details" : lead ? `New member from lead: ${lead.name}` : "Register a new gym member",
       body,
     });
     const form = $("#member-form", modal);
@@ -976,9 +1295,12 @@
       }
       try {
         if (isEdit) await api(`/members/${member.id}`, { method: "PUT", body: payload });
-        else await api("/members", { method: "POST", body: payload });
+        else {
+          await api("/members", { method: "POST", body: payload });
+          if (lead) await api(`/leads/${lead.id}`, { method: "PUT", body: { status: "joined" } });
+        }
         closeModal();
-        toast(isEdit ? "Member updated." : "Member added.");
+        toast(isEdit ? "Member updated." : lead ? "Lead joined as a member." : "Member added.");
         await render();
       } catch (err) {
         toast(err.message, "err");
@@ -2692,6 +3014,13 @@
 
   /* ------------------------------- boot ------------------------------- */
   document.addEventListener("click", (e) => {
+    const wrap = $("#notif-wrap");
+    if (wrap && !wrap.contains(e.target)) {
+      const p = $("#notif-panel");
+      if (p) p.setAttribute("hidden", "");
+      const b = $("#bell-btn");
+      if (b) b.classList.remove("active");
+    }
     const lo = e.target.closest("[data-logout]");
     if (lo) {
       e.preventDefault();
