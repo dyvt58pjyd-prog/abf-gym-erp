@@ -96,6 +96,7 @@ async function memberRows(whereSql = "", args: unknown[] = []) {
   const t = todayStr();
   const rows = await all<any>(
     `SELECT m.*, p.name AS plan_name, p.price AS plan_price, p.duration_months AS plan_months,
+       fg.name AS family_group_name, COALESCE(l.points, 0) AS loyalty_points,
        CASE
          WHEN m.status = 'frozen' AND COALESCE(m.frozen_until, '') <> '' AND m.frozen_until < ?
            THEN (CASE WHEN m.expiry_date < ? THEN 'expired' ELSE 'active' END)
@@ -103,6 +104,8 @@ async function memberRows(whereSql = "", args: unknown[] = []) {
          ELSE m.status
        END AS eff_status
      FROM members m LEFT JOIN plans p ON p.id = m.plan_id
+     LEFT JOIN family_groups fg ON fg.id = m.family_group_id
+     LEFT JOIN loyalty l ON l.member_id = m.id
      ${whereSql} ORDER BY m.id DESC`,
     [t, t, t, ...args],
   );
@@ -941,9 +944,10 @@ async function handleInner(req: NextRequest): Promise<Response> {
       balance = Math.max(0, finalPrice - paid);
     }
     const photo = String(b.photo || "").trim();
+    const familyGroupId = b.family_group_id ? Number(b.family_group_id) : null;
     const res = await run(
-      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm, dob, photo)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm, dob, photo, family_group_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         name,
         phone,
@@ -959,6 +963,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
         height,
         dob,
         photo,
+        familyGroupId,
       ],
     );
     let invoiceNo = "";
@@ -972,6 +977,11 @@ async function handleInner(req: NextRequest): Promise<Response> {
         start,
         `New membership — ${plan.name}${coupon.discount > 0 ? ` · ${coupon.coupon.code} (−₹${coupon.discount})` : ""}`,
       ]);
+      const pts2 = Math.floor(paid / 100);
+      if (pts2 > 0) {
+        await run("INSERT INTO loyalty (member_id, points) VALUES (?, ?) ON CONFLICT(member_id) DO UPDATE SET points = points + excluded.points, updated_at = datetime('now')", [res.id, pts2]);
+        await run("INSERT INTO loyalty_tx (member_id, points, reason) VALUES (?, ?, ?)", [res.id, pts2, `New membership ${invoiceNo}`]);
+      }
     }
     if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
     // send welcome letter + receipt by email
@@ -1050,8 +1060,9 @@ async function handleInner(req: NextRequest): Promise<Response> {
       }
       const frozenUntil = status === "frozen" ? (member.status === "frozen" ? member.frozen_until || "" : "") : "";
       const photo = b.photo !== undefined ? String(b.photo).trim() : (member.photo || "");
+      const familyGroupId = b.family_group_id !== undefined ? (b.family_group_id ? Number(b.family_group_id) : null) : member.family_group_id;
       await run(
-        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ?, dob = ?, frozen_until = ?, photo = ? WHERE id = ?`,
+        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ?, dob = ?, frozen_until = ?, photo = ?, family_group_id = ? WHERE id = ?`,
         [
           name,
           phone,
@@ -1067,6 +1078,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           dob,
           frozenUntil,
           photo,
+          familyGroupId,
           id,
         ],
       );
@@ -1297,6 +1309,12 @@ async function handleInner(req: NextRequest): Promise<Response> {
       isDate(b.date) ? b.date : todayStr(),
       String(b.note || "").trim(),
     ]);
+    // award loyalty points: 1 point per 100 rupees paid
+    const pts = Math.floor(amount / 100);
+    if (pts > 0) {
+      await run("INSERT INTO loyalty (member_id, points) VALUES (?, ?) ON CONFLICT(member_id) DO UPDATE SET points = points + excluded.points, updated_at = datetime('now')", [member.id, pts]);
+      await run("INSERT INTO loyalty_tx (member_id, points, reason) VALUES (?, ?, ?)", [member.id, pts, `Payment ${invoice}`]);
+    }
     const gm = await getGymInfo();
     if (isEmail(member.email)) {
       try {
@@ -3025,6 +3043,87 @@ async function handleInner(req: NextRequest): Promise<Response> {
       if (r.ok) sent += 1;
     }
     return json({ sent, total: targets.length });
+  }
+
+  /* ============================ FAMILY GROUPS ========================== */
+  if (method === "GET" && path === "/families") {
+    if (!caps.manage_members) return forbidden();
+    const rows = await all<any>("SELECT fg.*, m.name AS head_name FROM family_groups fg LEFT JOIN members m ON m.id = fg.head_member_id ORDER BY fg.id DESC");
+    return json(rows);
+  }
+  if (method === "POST" && path === "/families") {
+    if (!caps.manage_members) return forbidden();
+    const b = await body(req);
+    const name = String(b.name || "").trim();
+    if (!name) return err("Name is required.");
+    const head = b.head_member_id ? Number(b.head_member_id) : null;
+    const disc = Number(b.discount_percent || 0);
+    const res = await run("INSERT INTO family_groups (name, head_member_id, discount_percent) VALUES (?, ?, ?)", [name, head, disc]);
+    await audit(user, "family", `Created family group ${name}`);
+    return json(await one<any>("SELECT * FROM family_groups WHERE id = ?", [res.id]), 201);
+  }
+  const familyMatch = path.match(/^\/families\/(\d+)$/);
+  if (familyMatch) {
+    const fid = Number(familyMatch[1]);
+    const fg = await one<any>("SELECT * FROM family_groups WHERE id = ?", [fid]);
+    if (!fg) return notFound();
+    if (method === "PUT") {
+      if (!caps.manage_members) return forbidden();
+      const b = await body(req);
+      const name = b.name !== undefined ? String(b.name).trim() : fg.name;
+      if (!name) return err("Name is required.");
+      const head = b.head_member_id !== undefined ? (b.head_member_id ? Number(b.head_member_id) : null) : fg.head_member_id;
+      const disc = b.discount_percent !== undefined ? Number(b.discount_percent) : fg.discount_percent;
+      await run("UPDATE family_groups SET name = ?, head_member_id = ?, discount_percent = ? WHERE id = ?", [name, head, disc, fid]);
+      await audit(user, "family", `Updated family group ${name}`);
+      return json(await one<any>("SELECT * FROM family_groups WHERE id = ?", [fid]));
+    }
+    if (method === "DELETE") {
+      if (!caps.manage_members) return forbidden();
+      await run("UPDATE members SET family_group_id = NULL WHERE family_group_id = ?", [fid]);
+      await run("DELETE FROM family_groups WHERE id = ?", [fid]);
+      await audit(user, "family", `Deleted family group ${fg.name}`);
+      return json({ ok: true });
+    }
+  }
+
+  /* =============================== LOYALTY ============================= */
+  const loyaltyMatch = path.match(/^\/members\/(\d+)\/loyalty$/);
+  if (loyaltyMatch && method === "GET") {
+    const mid = Number(loyaltyMatch[1]);
+    const member = await getMember(mid);
+    if (!member) return notFound();
+    if (isMember && member.id !== user.member_id) return forbidden();
+    const bal = await one<any>("SELECT COALESCE(points, 0) AS points FROM loyalty WHERE member_id = ?", [mid]);
+    const txs = await all<any>("SELECT * FROM loyalty_tx WHERE member_id = ? ORDER BY id DESC LIMIT 50", [mid]);
+    return json({ member_id: mid, points: Number(bal?.points || 0), transactions: txs });
+  }
+  if (method === "POST" && path === "/loyalty/award") {
+    if (!caps.manage_payments) return forbidden();
+    const b = await body(req);
+    const member = await getMember(Number(b.member_id));
+    if (!member) return err("Select a valid member.");
+    const pts = Number(b.points);
+    if (!(pts > 0)) return err("Points must be more than 0.");
+    await run("INSERT INTO loyalty (member_id, points) VALUES (?, ?) ON CONFLICT(member_id) DO UPDATE SET points = points + excluded.points, updated_at = datetime('now')", [member.id, pts]);
+    await run("INSERT INTO loyalty_tx (member_id, points, reason) VALUES (?, ?, ?)", [member.id, pts, String(b.reason || "Manual award").trim()]);
+    await audit(user, "loyalty", `Awarded ${pts} points to ${member.name}`);
+    return json({ ok: true, points: pts });
+  }
+  if (method === "POST" && path === "/loyalty/redeem") {
+    if (!caps.manage_payments) return forbidden();
+    const b = await body(req);
+    const member = await getMember(Number(b.member_id));
+    if (!member) return err("Select a valid member.");
+    const pts = Number(b.points);
+    if (!(pts > 0)) return err("Points must be more than 0.");
+    const bal = await one<any>("SELECT COALESCE(points, 0) AS points FROM loyalty WHERE member_id = ?", [member.id]);
+    const current = Number(bal?.points || 0);
+    if (pts > current) return err("Not enough points.");
+    await run("UPDATE loyalty SET points = points - ?, updated_at = datetime('now') WHERE member_id = ?", [pts, member.id]);
+    await run("INSERT INTO loyalty_tx (member_id, points, reason) VALUES (?, ?, ?)", [member.id, -pts, String(b.reason || "Redeemed").trim()]);
+    await audit(user, "loyalty", `Redeemed ${pts} points from ${member.name}`);
+    return json({ ok: true, points: pts });
   }
 
   return notFound();

@@ -1840,6 +1840,7 @@
     $("#members-table").addEventListener("click", (e) => {
       const pass = e.target.closest("[data-pass]");
       const progress = e.target.closest("[data-progress]");
+      const loyalty = e.target.closest("[data-loyalty]");
       const renew = e.target.closest("[data-renew]");
       const edit = e.target.closest("[data-edit]");
       const del = e.target.closest("[data-del]");
@@ -1872,6 +1873,9 @@
       } else if (progress) {
         const m = find(progress.dataset.progress);
         if (m) openProgressModal(m);
+      } else if (loyalty) {
+        const m = find(loyalty.dataset.loyalty);
+        if (m) openLoyaltyModal(m);
       } else if (renew) {
         const m = find(renew.dataset.renew);
         if (m) openRenewModal(m);
@@ -1914,6 +1918,7 @@
           const actions = [
             `<button class="icon-btn" data-pass="${m.id}" title="QR pass" aria-label="QR pass">${ic.qr}</button>`,
             `<button class="icon-btn" data-progress="${m.id}" title="Body progress" aria-label="Body progress">${ic.activity}</button>`,
+            `<button class="icon-btn" data-loyalty="${m.id}" title="Loyalty points" aria-label="Loyalty points">${ic.star || ic.trophy}</button>`, 
             state.caps.manage_members && m.phone
               ? `<a class="icon-btn" target="_blank" rel="noopener" title="Send WhatsApp reminder" aria-label="Send WhatsApp reminder" href="${esc(
                   waLink(
@@ -1937,7 +1942,7 @@
               : "",
           ].join("");
           return `<tr>
-            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}</div></div></div></td>
+            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
             <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>
             <td class="nowrap">${fmtDate(m.start_date)}</td>
             <td class="nowrap"><div>${fmtDate(m.expiry_date)}</div><div class="cell-sub">${expiryNote(m)}</div>${m.eff_status === "frozen" && m.frozen_until ? `<div class="cell-sub">Frozen until ${fmtDate(m.frozen_until)}</div>` : ""}</td>
@@ -2265,9 +2270,10 @@
   }
 
   async function openMemberModal(member = null, lead = null) {
-    let plans;
+    let plans, families = [];
     try {
       plans = await api("/plans");
+      families = await api("/families").catch(() => []);
     } catch (e) {
       return toast(e.message, "err");
     }
@@ -2342,6 +2348,12 @@
           <label class="field"><span>Date of birth</span><input class="input" type="date" name="dob" max="${todayISO()}" value="${esc(member?.dob || "")}" /></label>
           <label class="field"><span>Height (cm)</span><input class="input" type="number" name="height_cm" min="50" max="250" step="0.1" placeholder="Optional — used for BMI" value="${member?.height_cm ?? ""}" /></label>
         </div>
+        <label class="field"><span>Family group</span>
+          <select class="input select" name="family_group_id">
+            <option value="">None</option>
+            ${families.map((f) => `<option value="${f.id}" ${member?.family_group_id === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
+          </select>
+        </label>
         <label class="field"><span>Referred by</span><input class="input" name="referred_by" placeholder="Optional — who sent them?" value="${esc(member?.referred_by || "")}" /></label>
         <label class="field"><span>Notes</span><textarea class="input" name="notes" rows="2" placeholder="Optional notes">${esc(member?.notes || (lead ? `Goal: ${goalLabel(lead.goal)}${lead.notes ? " · " + lead.notes : ""}` : ""))}</textarea></label>
         <div class="modal-actions">
@@ -2441,6 +2453,7 @@
         start_date: String(fd.get("start_date") || ""),
         notes: String(fd.get("notes") || "").trim(),
         referred_by: String(fd.get("referred_by") || "").trim(),
+        family_group_id: Number(fd.get("family_group_id") || 0) || null,
         height_cm: fd.get("height_cm") === "" ? null : Number(fd.get("height_cm")),
         dob: String(fd.get("dob") || ""),
         photo: String(fd.get("photo") || "").trim(),
@@ -2464,6 +2477,65 @@
         }
         closeModal();
         toast(isEdit ? "Member updated." : lead ? "Lead joined as a member." : "Member added.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
+  async function openLoyaltyModal(member) {
+    let data;
+    try {
+      data = await api(`/members/${member.id}/loyalty`);
+    } catch (e) {
+      return toast(e.message, "err");
+    }
+    const body = `
+      <div class="card" style="padding:12px;margin-bottom:12px">
+        <div class="cell-name">${esc(member.name)}</div>
+        <div class="cell-sub">Balance: <strong>${Number(data.points || 0)}</strong> points</div>
+      </div>
+      <div class="exp-list" style="max-height:180px;overflow:auto;margin-bottom:12px">
+        ${(data.transactions || []).length ? data.transactions.map((t) => `<div class="exp-row"><div class="exp-info"><div class="exp-name">${Number(t.points) > 0 ? "+" : ""}${Number(t.points)} pts</div><div class="exp-sub">${esc(t.reason || "")} · ${fmtStamp(t.created_at)}</div></div></div>`).join("") : `<div class="empty-mini">No transactions yet.</div>`}
+      </div>
+      <form id="loyalty-award" class="form">
+        <div class="form-row">
+          <label class="field"><span>Award points</span><input class="input" type="number" name="points" min="1" step="1" placeholder="10" /></label>
+          <label class="field"><span>Reason</span><input class="input" name="reason" placeholder="Bonus" /></label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Award</button>
+      </form>
+      <form id="loyalty-redeem" class="form" style="margin-top:10px">
+        <div class="form-row">
+          <label class="field"><span>Redeem points</span><input class="input" type="number" name="points" min="1" step="1" placeholder="10" /></label>
+          <label class="field"><span>Reason</span><input class="input" name="reason" placeholder="Discount" /></label>
+        </div>
+        <button type="submit" class="btn btn-ghost btn-sm">Redeem</button>
+      </form>
+    `;
+    const modal = openModal({ title: "Loyalty Points", subtitle: member.name, body });
+    const awardForm = $("#loyalty-award", modal);
+    const redeemForm = $("#loyalty-redeem", modal);
+    awardForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(awardForm);
+      try {
+        await api("/loyalty/award", { method: "POST", body: { member_id: member.id, points: Number(fd.get("points")), reason: String(fd.get("reason") || "").trim() } });
+        toast("Points awarded.");
+        closeModal();
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+    redeemForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(redeemForm);
+      try {
+        await api("/loyalty/redeem", { method: "POST", body: { member_id: member.id, points: Number(fd.get("points")), reason: String(fd.get("reason") || "").trim() } });
+        toast("Points redeemed.");
+        closeModal();
         await render();
       } catch (err) {
         toast(err.message, "err");
@@ -4690,7 +4762,7 @@
   /* =============================== SETTINGS =========================== */
   async function renderSettings() {
     setTopbar("Settings", longDate(), "");
-    const [gym, users, announcements, audit, members, smtp, emailLog] = await Promise.all([
+    const [gym, users, announcements, audit, members, smtp, emailLog, families] = await Promise.all([
       api("/settings"),
       api("/users"),
       api("/announcements"),
@@ -4698,6 +4770,7 @@
       api("/members"),
       api("/smtp").catch(() => ({ host: "", port: 587, secure: false, user: "", from_name: "", from_email: "", enabled: false, has_pass: false, ready: false })),
       api("/email-log").catch(() => []),
+      api("/families").catch(() => []),
     ]);
     const emailLogHtml = emailLog.length
       ? `<div class="table-wrap" style="margin-top:14px"><table class="table">
@@ -4778,6 +4851,26 @@
           </div>
           <label class="field"><span>UPI ID (for QR payments)</span><input class="input" name="upi_id" placeholder="yourname@upi" value="${esc(gym.upi_id || "")}" /></label>
           <div class="modal-actions"><button type="submit" class="btn btn-primary">Save Profile</button></div>
+        </form>
+      </section>
+
+      <section class="card" id="families-card">
+        <div class="card-head"><h3 class="card-title">Family Memberships</h3><span class="chip">${families.length} group${families.length === 1 ? "" : "s"}</span></div>
+        <div class="exp-list">
+          ${families.length ? families.map((f) => `<div class="exp-row"><div class="exp-info"><div class="exp-name">${esc(f.name)}</div><div class="exp-sub">Head: ${esc(f.head_name || "—")} · Discount ${Number(f.discount_percent || 0)}%</div></div><button class="icon-btn danger" data-del-family="${f.id}" title="Delete">${ic.trash}</button></div>`).join("") : `<div class="empty-mini">No family groups yet.</div>`}
+        </div>
+        <form id="family-form" class="form" style="margin-top:12px">
+          <div class="form-row">
+            <label class="field"><span>Name *</span><input class="input" name="name" required placeholder="Sharma family" /></label>
+            <label class="field"><span>Head member</span>
+              <select class="input select" name="head_member_id">
+                <option value="">None</option>
+                ${members.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}
+              </select>
+            </label>
+          </div>
+          <label class="field"><span>Discount %</span><input class="input" type="number" name="discount_percent" min="0" max="100" value="0" /></label>
+          <div class="modal-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">Create Family Group</button></div>
         </form>
       </section>
 
@@ -4892,6 +4985,41 @@
       } catch (err) {
         toast(err.message, "err");
       }
+    });
+
+    /* family groups */
+    const familyForm = $("#family-form");
+    if (familyForm) {
+      familyForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(familyForm);
+        try {
+          await api("/families", {
+            method: "POST",
+            body: {
+              name: String(fd.get("name") || "").trim(),
+              head_member_id: Number(fd.get("head_member_id") || 0) || null,
+              discount_percent: Number(fd.get("discount_percent") || 0),
+            },
+          });
+          toast("Family group created.");
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    }
+    document.querySelectorAll("[data-del-family]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.getAttribute("data-del-family");
+        try {
+          await api(`/families/${id}`, { method: "DELETE" });
+          toast("Family group deleted.");
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
     });
 
     /* smtp */
