@@ -340,6 +340,14 @@ const SCHEMA = [
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     resolved_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS email_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    to_addr TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'sent',
+    error TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
 ];
 
 const MIGRATIONS = [

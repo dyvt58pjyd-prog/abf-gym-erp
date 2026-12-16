@@ -45,6 +45,7 @@
     box: svg('<path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>'),
     spark: svg('<path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/>'),
     lock: svg('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'),
+    mail: svg('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>'),
   };
 
   const DEMO_LOGINS = [
@@ -336,6 +337,51 @@
       } catch (e) {
         toast(e.message, "err");
         btn.disabled = false;
+      }
+    });
+  }
+
+  function openEmailModal({ title = "Send Email", subtitle = "", to = "", subject = "", message = "", test = false }) {
+    const modal = openModal({
+      title,
+      subtitle,
+      body: `<form id="email-form" class="form">
+        <label class="field"><span>To (email) *</span><input class="input" type="email" name="to" required value="${esc(to)}" placeholder="name@example.com" /></label>
+        ${
+          test
+            ? `<p class="cell-sub">Sends a small test message with your saved SMTP settings.</p>`
+            : `<label class="field"><span>Subject *</span><input class="input" name="subject" required value="${esc(subject)}" placeholder="Subject" /></label>
+               <label class="field"><span>Message *</span><textarea class="input" name="text" rows="7" required placeholder="Write your message...">${esc(message)}</textarea></label>`
+        }
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${ic.mail} ${test ? "Send Test Email" : "Send Email"}</button></div>
+      </form>`,
+    });
+    const form = $("#email-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const btn = $("button[type=submit]", form);
+      btn.disabled = true;
+      try {
+        if (test) {
+          await api("/smtp/test", { method: "POST", body: { to: String(fd.get("to") || "").trim() } });
+          toast("Test email sent. Check the inbox.");
+        } else {
+          await api("/email/send", {
+            method: "POST",
+            body: {
+              to: String(fd.get("to") || "").trim(),
+              subject: String(fd.get("subject") || "").trim(),
+              text: String(fd.get("text") || "").trim(),
+            },
+          });
+          toast("Email sent.");
+        }
+        closeModal();
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, "err");
       }
     });
   }
@@ -1332,10 +1378,24 @@
       const renew = e.target.closest("[data-renew]");
       const edit = e.target.closest("[data-edit]");
       const del = e.target.closest("[data-del]");
+      const email = e.target.closest("[data-email]");
       const find = (id) => state.members.find((m) => m.id === Number(id));
       if (pass) {
         const m = find(pass.dataset.pass);
         if (m) openPassModal(m);
+      } else if (email) {
+        const m = find(email.dataset.email);
+        if (m) {
+          const g = state.gym;
+          const statusLine = m.eff_status === "expired" ? `expired on ${fmtDate(m.expiry_date)}` : `expires on ${fmtDate(m.expiry_date)}`;
+          openEmailModal({
+            title: "Email Member",
+            subtitle: `${m.name} · ${m.email}`,
+            to: m.email,
+            subject: `${g.gym_name || "Gym"} — Membership reminder`,
+            message: `Hello ${m.name},\n\nThis is a reminder from ${g.gym_name || "the gym"}. Your membership ${statusLine}.\n\nPlease renew at the front desk to keep your access.\n\n— ${g.gym_name || "Gym"}\n${g.phone || ""}${g.address ? `\n${g.address}` : ""}`,
+          });
+        }
       } else if (progress) {
         const m = find(progress.dataset.progress);
         if (m) openProgressModal(m);
@@ -1388,6 +1448,9 @@
                     `Hello ${m.name}, this is ${state.gym.gym_name || "the gym"}. Your membership ${m.eff_status === "expired" ? "expired" : "expires"} on ${fmtDate(m.expiry_date)}. Please renew at the front desk.`,
                   ),
                 )}">${ic.chat}</a>`
+              : "",
+            state.caps.manage_members && m.email
+              ? `<button class="icon-btn" data-email="${m.id}" title="Send email reminder" aria-label="Send email reminder">${ic.mail}</button>`
               : "",
             state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm" data-renew="${m.id}">Renew</button>` : "",
             state.caps.manage_members
@@ -2049,10 +2112,22 @@
         </table>
         <div class="receipt-foot">Thank you for training with us. · ${esc(g.gym_name || "")}</div>
       </div>
-      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close2>Close</button><button type="button" class="btn btn-primary" id="receipt-print-btn">${ic.printer} Print</button></div>`,
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-close2>Close</button>${p.member_email ? `<button type="button" class="btn btn-ghost" id="receipt-email-btn">${ic.mail} Email Receipt</button>` : ""}<button type="button" class="btn btn-primary" id="receipt-print-btn">${ic.printer} Print</button></div>`,
     });
     $("[data-close2]", modal).addEventListener("click", closeModal);
     $("#receipt-print-btn", modal).addEventListener("click", () => window.print());
+    const emailBtn = $("#receipt-email-btn", modal);
+    if (emailBtn) {
+      emailBtn.addEventListener("click", () => {
+        openEmailModal({
+          title: "Email Receipt",
+          subtitle: `${p.invoice_no} · ${esc(p.member_name || "")}`,
+          to: p.member_email,
+          subject: `Payment receipt ${p.invoice_no} — ${g.gym_name || "Gym"}`,
+          message: `Hello ${p.member_name || ""},\n\nThank you for your payment. Here is your receipt.\n\nReceipt: ${p.invoice_no}\nDate: ${fmtDate(p.date)}\nMember: ${p.member_name || ""}\nAmount paid: ${fmtMoney(p.amount)}\nPayment method: ${p.method}\nNote: ${p.note || "Gym membership payment"}\n\n— ${g.gym_name || "Gym"}\n${g.phone || ""}${g.address ? "\n" + g.address : ""}`,
+        });
+      });
+    }
   }
 
   async function openPaymentModal() {
@@ -3824,13 +3899,31 @@
   /* =============================== SETTINGS =========================== */
   async function renderSettings() {
     setTopbar("Settings", longDate(), "");
-    const [gym, users, announcements, audit, members] = await Promise.all([
+    const [gym, users, announcements, audit, members, smtp, emailLog] = await Promise.all([
       api("/settings"),
       api("/users"),
       api("/announcements"),
       api("/audit"),
       api("/members"),
+      api("/smtp").catch(() => ({ host: "", port: 587, secure: false, user: "", from_name: "", from_email: "", enabled: false, has_pass: false, ready: false })),
+      api("/email-log").catch(() => []),
     ]);
+    const emailLogHtml = emailLog.length
+      ? `<div class="table-wrap" style="margin-top:14px"><table class="table">
+          <thead><tr><th>When (UTC)</th><th>To</th><th>Subject</th><th>Status</th><th>Error</th></tr></thead>
+          <tbody>${emailLog
+            .map(
+              (e) => `<tr>
+                <td class="nowrap muted">${esc(String(e.created_at || "").replace("T", " ").slice(0, 16))}</td>
+                <td class="nowrap">${esc(e.to_addr)}</td>
+                <td>${esc(e.subject || "—")}</td>
+                <td>${e.status === "sent" ? pill("active", "Sent") : pill("expired", "Failed")}</td>
+                <td><span class="muted">${esc(e.error || "—")}</span></td>
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini" style="margin-top:12px">No emails sent yet.</div>`;
 
     const usersTable = users.length
       ? `<div class="table-wrap"><table class="table">
@@ -3894,6 +3987,38 @@
           </div>
           <div class="modal-actions"><button type="submit" class="btn btn-primary">Save Profile</button></div>
         </form>
+      </section>
+
+      <section class="card" id="smtp-card">
+        <div class="card-head">
+          <h3 class="card-title">Email (SMTP)</h3>
+          <span class="pill ${smtp.ready ? "pill-active" : smtp.enabled ? "pill-expiring" : "pill-inactive"}">${smtp.ready ? "Ready" : smtp.enabled ? "Check details" : "Not set up"}</span>
+        </div>
+        <form id="smtp-form" class="form">
+          <div class="form-row">
+            <label class="field"><span>SMTP host *</span><input class="input" name="host" value="${esc(smtp.host)}" placeholder="e.g. smtp.gmail.com" /></label>
+            <label class="field"><span>Port *</span><input class="input" type="number" name="port" min="1" max="65535" required value="${Number(smtp.port) || 587}" /></label>
+          </div>
+          <div class="form-row">
+            <label class="field"><span>Security *</span>
+              <select class="input select" name="secure">
+                <option value="0" ${!smtp.secure ? "selected" : ""}>STARTTLS (usually port 587)</option>
+                <option value="1" ${smtp.secure ? "selected" : ""}>SSL/TLS (usually port 465)</option>
+              </select>
+            </label>
+            <label class="field"><span>Username</span><input class="input" name="user" value="${esc(smtp.user)}" placeholder="e.g. you@gmail.com" autocomplete="off" /></label>
+          </div>
+          <div class="form-row">
+            <label class="field"><span>Password / App password</span><input class="input" type="password" name="pass" placeholder="${smtp.has_pass ? "Saved — leave empty to keep" : "Your SMTP or app password"}" autocomplete="new-password" /></label>
+            <label class="field"><span>From email *</span><input class="input" type="email" name="from_email" value="${esc(smtp.from_email || gym.email || "")}" placeholder="e.g. gym@example.com" /></label>
+          </div>
+          <label class="field"><span>From name</span><input class="input" name="from_name" value="${esc(smtp.from_name || gym.gym_name || "")}" placeholder="e.g. All Body Fitness" /></label>
+          <label class="check"><input type="checkbox" name="enabled" ${smtp.enabled ? "checked" : ""} /><span>Turn on email sending</span></label>
+          <p class="cell-sub">For Gmail, turn on 2-step verification and use an App Password. Any SMTP provider works (Brevo, Zoho, Mailgun, Resend SMTP, or your hosting SMTP). The password is saved in the database and is never shown again.</p>
+          <div class="modal-actions" style="justify-content:flex-start"><button type="submit" class="btn btn-primary">Save Email Settings</button><button type="button" class="btn btn-ghost" id="send-test-email">${ic.mail} Send Test Email</button></div>
+        </form>
+        <div class="card-head" style="margin-top:18px"><h3 class="card-title">Recent Emails</h3><span class="chip">Last 20</span></div>
+        ${emailLogHtml}
       </section>
 
       <section class="card">
@@ -3972,6 +4097,35 @@
       } catch (err) {
         toast(err.message, "err");
       }
+    });
+
+    /* smtp */
+    const smtpForm = $("#smtp-form");
+    smtpForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(smtpForm);
+      try {
+        await api("/smtp", {
+          method: "PUT",
+          body: {
+            host: String(fd.get("host") || "").trim(),
+            port: Number(fd.get("port")),
+            secure: String(fd.get("secure") || "0") === "1",
+            user: String(fd.get("user") || "").trim(),
+            pass: String(fd.get("pass") || ""),
+            from_name: String(fd.get("from_name") || "").trim(),
+            from_email: String(fd.get("from_email") || "").trim(),
+            enabled: fd.get("enabled") === "on",
+          },
+        });
+        toast("Email settings saved.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+    $("#send-test-email").addEventListener("click", () => {
+      openEmailModal({ title: "Send Test Email", subtitle: "Checks your saved SMTP settings", to: smtp.from_email || gym.email || "", test: true });
     });
 
     /* change password */
@@ -4104,6 +4258,7 @@
           <label class="field"><span>Title *</span><input class="input" name="title" required placeholder="e.g. New morning batch" /></label>
           <label class="field"><span>Message *</span><textarea class="input" name="body" rows="3" required></textarea></label>
           <label class="check"><input type="checkbox" name="active" checked /><span>Show on dashboards</span></label>
+          ${smtp.ready ? `<label class="check"><input type="checkbox" name="email" /><span>Also email all active members with an email address</span></label>` : `<p class="cell-sub">Set up SMTP email in Settings above to email announcements to members.</p>`}
           <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Post</button></div>
         </form>`,
       });
@@ -4113,16 +4268,17 @@
         e.preventDefault();
         const fd = new FormData(form);
         try {
-          await api("/announcements", {
+          const res = await api("/announcements", {
             method: "POST",
             body: {
               title: String(fd.get("title") || "").trim(),
               body: String(fd.get("body") || "").trim(),
               active: fd.get("active") === "on",
+              email: fd.get("email") === "on",
             },
           });
           closeModal();
-          toast("Announcement posted.");
+          toast(res.emailed ? `Announcement posted · emailed to ${res.emailed} member${res.emailed === 1 ? "" : "s"}${res.email_failed ? ` (${res.email_failed} failed)` : ""}.` : "Announcement posted.");
           await render();
         } catch (err) {
           toast(err.message, "err");

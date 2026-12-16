@@ -26,6 +26,7 @@ Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on
 - **Strength tracker:** log exercise, sets, reps and weight for each member. Shows estimated 1RM personal bests. Members can log their own workouts.
 - **Store order requests:** members see the store catalog and request an order. Staff fulfill the order at the counter; stock and sales update automatically.
 - **AI Business Advisor (Insights):** reads live gym data and shows tips: pending dues, expired and expiring members, inactive members, low stock, due leads, pending orders and revenue trend.
+- **Email (SMTP):** owner sets the SMTP host, port, security, username, password, From name and From email in Settings. Send a test email. Send receipts by email from the receipt window. Send renewal reminders by email from the Members page. Post an announcement and email it to all active members. Recent sent and failed emails show in an email log.
 - **Data & Backup (Settings):** download members, payments, expenses and leads as CSV files, download a full JSON backup, and import members from a CSV file.
 - **Discount codes:** owner adds percent or flat codes with an expiry date on the Plans page. Apply a code when you add or renew a member. Code use is counted.
 - **Class booking and PT requests for members:** members see the class schedule and trainers, book or cancel a class slot, and send a personal training request. Staff confirm the request and set the fee.
@@ -79,6 +80,24 @@ Copy `.env.example` to `.env.local` for local work. Never commit `.env*` files.
 | `SESSION_SECRET` | Production | Random string used to sign login cookies: `openssl rand -hex 32` |
 | `OWNER_PASSWORD` | Optional | Password for the seeded `owner` account (default `abf123`) |
 | `DEMO_PASSWORD` | Optional | Password for the seeded demo logins: reception, trainer, member (default `abf123`) |
+
+## Email (SMTP) setup
+
+Email is set up inside the app: **Settings → Email (SMTP)**. Fill in:
+
+| Field | Example |
+| --- | --- |
+| SMTP host | `smtp.gmail.com` |
+| Port | `587` (STARTTLS) or `465` (SSL/TLS) |
+| Security | STARTTLS for 587, SSL/TLS for 465 |
+| Username | `you@gmail.com` |
+| Password / App password | Gmail App Password (not your normal password) |
+| From email | `you@gmail.com` |
+| From name | `All Body Fitness` |
+
+Turn on **email sending**, save, then use **Send Test Email**. Any SMTP provider works: Gmail with an App Password, Brevo, Zoho, Mailgun, Resend SMTP or your hosting SMTP.
+
+The SMTP password is stored in the database and is never sent back to the browser. From Gmail, turn on 2-step verification first, then create an App Password.
 
 ## Deploy to GitHub
 

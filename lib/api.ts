@@ -12,6 +12,7 @@ import {
   type SessionUser,
 } from "./auth";
 import { buildDiet, buildWorkout, goalLabel, normalizeGoal } from "./templates";
+import { getSmtpSettings, isEmail, saveSmtpSettings, sendMail, toPublicSmtp } from "./mailer";
 
 /* ------------------------------ helpers ------------------------------ */
 
@@ -906,7 +907,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
   if (method === "GET" && path === "/payments") {
     const s = (url.searchParams.get("search") || "").trim().toLowerCase();
     let rows = await all<any>(
-      `SELECT pay.*, m.name AS member_name, m.phone AS member_phone
+      `SELECT pay.*, m.name AS member_name, m.phone AS member_phone, m.email AS member_email
        FROM payments pay JOIN members m ON m.id = pay.member_id
        ORDER BY pay.date DESC, pay.id DESC`,
     );
@@ -2152,9 +2153,30 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const text = String(b.body || "").trim();
     if (!title) return err("Title is required.");
     if (!text) return err("Message is required.");
+    if (b.email) {
+      const cfg = await getSmtpSettings();
+      if (!cfg.enabled || !cfg.host || !cfg.from_email) return err("Set up SMTP email in Settings first.");
+    }
     const res = await run("INSERT INTO announcements (title, body, active) VALUES (?, ?, ?)", [title, text, b.active === false ? 0 : 1]);
     await audit(user, "announcement", `Posted announcement "${title}"`);
-    return json({ id: res.id }, 201);
+    let emailed = 0;
+    let emailFailed = 0;
+    if (b.email) {
+      const g = await getGymInfo();
+      const rows = await all<any>("SELECT name, email FROM members WHERE TRIM(email) <> '' AND status = 'active' ORDER BY id ASC LIMIT 200");
+      for (const m of rows) {
+        if (!isEmail(m.email)) continue;
+        const r = await sendMail({
+          to: m.email,
+          subject: `${g.gym_name}: ${title}`,
+          text: `Hello ${m.name},\n\n${text}\n\n— ${g.gym_name}${g.phone ? `\n${g.phone}` : ""}${g.address ? `\n${g.address}` : ""}`,
+        });
+        if (r.ok) emailed += 1;
+        else emailFailed += 1;
+      }
+      await audit(user, "email", `Emailed announcement "${title}" to ${emailed} member${emailed === 1 ? "" : "s"}${emailFailed ? ` (${emailFailed} failed)` : ""}`);
+    }
+    return json({ id: res.id, emailed, email_failed: emailFailed }, 201);
   }
   const annMatch = path.match(/^\/announcements\/(\d+)$/);
   if (annMatch && method === "DELETE") {
@@ -2283,6 +2305,68 @@ async function handleInner(req: NextRequest): Promise<Response> {
   if (method === "GET" && path === "/audit") {
     if (!caps.view_audit) return forbidden();
     return json(await all<any>("SELECT * FROM audit_log ORDER BY id DESC LIMIT 40"));
+  }
+
+  /* ================================ EMAIL ============================= */
+  if (method === "GET" && path === "/smtp") {
+    if (!caps.manage_settings) return forbidden();
+    return json(toPublicSmtp(await getSmtpSettings()));
+  }
+  if (method === "PUT" && path === "/smtp") {
+    if (!caps.manage_settings) return forbidden();
+    const b = await body(req);
+    const current = await getSmtpSettings();
+    const host = b.host !== undefined ? String(b.host).trim() : current.host;
+    const port = b.port !== undefined ? Number(b.port) : current.port;
+    const secure = b.secure !== undefined ? !!b.secure : current.secure;
+    const smtpUser = b.user !== undefined ? String(b.user).trim() : current.user;
+    const pass = b.pass !== undefined && String(b.pass) !== "" ? String(b.pass) : current.pass;
+    const fromName = b.from_name !== undefined ? String(b.from_name).trim() : current.from_name;
+    const fromEmail = b.from_email !== undefined ? String(b.from_email).trim() : current.from_email;
+    const enabled = b.enabled !== undefined ? !!b.enabled : current.enabled;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return err("Port must be a whole number from 1 to 65535.");
+    if (fromEmail && !isEmail(fromEmail)) return err("Enter a valid From email address.");
+    if (enabled && !host) return err("SMTP host is required to turn on email.");
+    if (enabled && !fromEmail) return err("From email is required to turn on email.");
+    if (enabled && smtpUser && !pass) return err("SMTP password is required when a username is set.");
+    const saved = await saveSmtpSettings({
+      host,
+      port,
+      secure,
+      user: smtpUser,
+      pass,
+      from_name: fromName,
+      from_email: fromEmail,
+      enabled,
+    });
+    await audit(user, "email", enabled ? "Updated SMTP settings (email on)" : "Updated SMTP settings (email off)");
+    return json(saved);
+  }
+  if (method === "POST" && path === "/smtp/test") {
+    if (!caps.manage_settings) return forbidden();
+    const b = await body(req);
+    const g = await getGymInfo();
+    const r = await sendMail({
+      to: String(b.to || "").trim(),
+      subject: `Test email from ${g.gym_name || "ABF Gym"}`,
+      text: `This is a test email from ${g.gym_name || "your gym"} management app.\n\nIf you can read this, SMTP settings work.\n\nSent at ${new Date().toLocaleString("en-IN")}`,
+    });
+    if (!r.ok) return err(r.error || "Could not send the test email.", 400);
+    await audit(user, "email", `Sent a test email to ${String(b.to || "").trim()}`);
+    return json({ ok: true });
+  }
+  if (method === "GET" && path === "/email-log") {
+    if (!caps.manage_settings) return forbidden();
+    return json(await all<any>("SELECT * FROM email_log ORDER BY id DESC LIMIT 20"));
+  }
+  if (method === "POST" && path === "/email/send") {
+    if (isMember || (!caps.manage_members && !caps.manage_payments && !caps.manage_training)) return forbidden();
+    const b = await body(req);
+    const to = String(b.to || "").trim();
+    const r = await sendMail({ to, subject: String(b.subject || "").trim(), text: String(b.text || "").trim() });
+    if (!r.ok) return err(r.error || "Could not send the email.", 400);
+    await audit(user, "email", `Sent email "${String(b.subject || "").trim()}" to ${to}`);
+    return json({ ok: true }, 201);
   }
 
   return notFound();
