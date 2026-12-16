@@ -1076,6 +1076,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
         date: start,
         rows: [
           ["Member", name],
+          ["Member ID", memberCode],
           ["Plan", `${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})`],
           ["Start date", start],
           ["Expiry date", expiry],
@@ -1253,6 +1254,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
           date: t,
           rows: [
             ["Member", member.name],
+            ...(member.member_code ? [["Member ID", member.member_code] as [string, string]] : []),
+            ...(member.phone ? [["Phone", member.phone] as [string, string]] : []),
             ["Plan", `${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})`],
             ["New expiry", expiry],
             ["Amount paid", `Rs. ${paid}`],
@@ -1310,6 +1313,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
           date: isDate(b.date) ? b.date : todayStr(),
           rows: [
             ["Member", member.name],
+            ...(member.member_code ? [["Member ID", member.member_code] as [string, string]] : []),
+            ...(member.phone ? [["Phone", member.phone] as [string, string]] : []),
             ["Amount", `Rs. ${amount}`],
             ["Invoice", invoice],
             ["Date", isDate(b.date) ? b.date : todayStr()],
@@ -1418,6 +1423,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
           date: isDate(b.date) ? b.date : todayStr(),
           rows: [
             ["Member", member.name],
+            ...(member.member_code ? [["Member ID", member.member_code] as [string, string]] : []),
+            ...(member.phone ? [["Phone", member.phone] as [string, string]] : []),
             ["Amount", `Rs. ${amount}`],
             ["Invoice", invoice],
             ["Date", isDate(b.date) ? b.date : todayStr()],
@@ -1436,7 +1443,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
   const paymentReceiptMatch = path.match(/^\/payments\/(\d+)\/receipt\.pdf$/);
   if (paymentReceiptMatch && method === "GET") {
     const pid = Number(paymentReceiptMatch[1]);
-    const pay = await one<any>(`SELECT pay.*, m.name AS member_name, m.email AS member_email, m.phone AS member_phone FROM payments pay JOIN members m ON m.id = pay.member_id WHERE pay.id = ?`, [pid]);
+    const pay = await one<any>(`SELECT pay.*, m.name AS member_name, m.member_code AS member_code, m.email AS member_email, m.phone AS member_phone, m.address AS member_address, m.city AS member_city, m.pincode AS member_pincode FROM payments pay JOIN members m ON m.id = pay.member_id WHERE pay.id = ?`, [pid]);
     if (!pay) return notFound();
     if (isMember && pay.member_id !== user.member_id) return forbidden();
     const gm = await getGymInfo();
@@ -1447,6 +1454,9 @@ async function handleInner(req: NextRequest): Promise<Response> {
       date: pay.date,
       rows: [
         ["Member", pay.member_name],
+        ...(pay.member_code ? [["Member ID", pay.member_code] as [string, string]] : []),
+        ...(pay.member_phone ? [["Phone", pay.member_phone] as [string, string]] : []),
+        ...(pay.member_address ? [["Address", [pay.member_address, pay.member_city, pay.member_pincode].filter(Boolean).join(", ")] as [string, string]] : []),
         ["Amount", `Rs. ${pay.amount}`],
         ["Invoice", pay.invoice_no],
         ["Date", pay.date],
@@ -1941,6 +1951,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           date: isDate(b.date) ? b.date : todayStr(),
           rows: [
             ["Member", member.name],
+            ...(member.member_code ? [["Member ID", member.member_code] as [string, string]] : []),
             ["Item", prod.name],
             ["Quantity", String(qty)],
             ["Unit price", `Rs. ${prod.price}`],
