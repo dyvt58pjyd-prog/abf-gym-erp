@@ -31,80 +31,78 @@ export function buildReceiptPdf(data: ReceiptData): Promise<Buffer> {
     const pageW = doc.page.width;
     const contentW = pageW - 84;
 
-    // Red header band
-    doc.rect(0, 0, pageW, 96).fill(RED);
-    doc.fillColor("#ffffff").fontSize(26).font("Helvetica-Bold").text(gymName.toUpperCase(), 42, 24, { width: contentW });
-    doc.fontSize(11).font("Helvetica").text(data.title, 42, 58, { width: contentW });
+    // Red header band with rounded bottom feel
+    doc.rect(0, 0, pageW, 110).fill(RED);
+    doc.fillColor("#ffffff").fontSize(28).font("Helvetica-Bold").text(gymName.toUpperCase(), 42, 26, { width: contentW });
+    doc.fontSize(12).font("Helvetica").text(data.title, 42, 62, { width: contentW });
     if (data.gym?.address) {
-      doc.fontSize(9).text(data.gym.address + (data.gym.phone ? "  |  " + data.gym.phone : ""), 42, 76, { width: contentW });
+      doc.fontSize(9).text(data.gym.address + (data.gym.phone ? "   |   " + data.gym.phone : ""), 42, 84, { width: contentW });
     }
 
-    let y = 118;
+    let y = 132;
 
-    // Invoice box
-    doc.fillColor(DARK).fontSize(10).font("Helvetica-Bold").text("INVOICE", 42, y);
-    doc.fillColor(RED).fontSize(16).font("Helvetica-Bold").text(inr(data.invoice), 42, y + 14);
-    doc.fillColor(GREY).fontSize(10).font("Helvetica").text("Date: " + data.date, pageW - 180, y + 4, { width: 138, align: "right" });
-    y += 46;
+    // Invoice pill
+    doc.roundedRect(42, y - 6, contentW, 52, 10).fill("#f9fafb").stroke("#e5e7eb");
+    doc.fillColor(DARK).fontSize(9).font("Helvetica-Bold").text("INVOICE NUMBER", 56, y + 2);
+    doc.fillColor(RED).fontSize(16).font("Helvetica-Bold").text(inr(data.invoice), 56, y + 16);
+    doc.fillColor(GREY).fontSize(9).font("Helvetica").text("DATE", pageW - 140, y + 2, { width: 98, align: "right" });
+    doc.fillColor(DARK).fontSize(11).font("Helvetica-Bold").text(data.date, pageW - 140, y + 16, { width: 98, align: "right" });
+    y += 64;
 
-    // Divider
-    doc.moveTo(42, y).lineTo(pageW - 42, y).strokeColor("#e5e7eb").lineWidth(1).stroke();
-    y += 14;
-
-    // Rows
+    // Rows table
+    doc.roundedRect(42, y, contentW, data.rows.length * 22 + 16, 10).fill("#ffffff").stroke("#e5e7eb");
+    let ry = y + 10;
     for (const [k, v] of data.rows) {
-      doc.fillColor(GREY).fontSize(10).font("Helvetica-Bold").text(inr(k).toUpperCase(), 42, y, { width: 150 });
-      doc.fillColor(DARK).fontSize(11).font("Helvetica").text(inr(v), 192, y, { width: contentW - 150 });
-      y += 20;
-      if (y > doc.page.height - 80) {
+      doc.fillColor(GREY).fontSize(9).font("Helvetica-Bold").text(inr(k).toUpperCase(), 56, ry, { width: 140 });
+      doc.fillColor(DARK).fontSize(11).font("Helvetica").text(inr(v), 196, ry, { width: contentW - 168 });
+      ry += 22;
+      if (ry > doc.page.height - 90) {
         doc.addPage();
-        y = 42;
+        ry = 42;
       }
     }
+    y = ry + 12;
 
     // Items table
     if (data.items && data.items.length) {
-      y += 6;
-      doc.moveTo(42, y).lineTo(pageW - 42, y).strokeColor("#e5e7eb").lineWidth(1).stroke();
-      y += 10;
-      doc.fillColor(GREY).fontSize(9).font("Helvetica-Bold").text("DESCRIPTION", 42, y, { width: contentW - 100 });
+      doc.fillColor(GREY).fontSize(9).font("Helvetica-Bold").text("DESCRIPTION", 42, y);
       doc.text("AMOUNT", pageW - 120, y, { width: 78, align: "right" });
-      y += 16;
+      y += 14;
+      doc.moveTo(42, y).lineTo(pageW - 42, y).strokeColor("#e5e7eb").lineWidth(1).stroke();
+      y += 8;
       for (const it of data.items) {
         doc.fillColor(DARK).fontSize(10).font("Helvetica").text(inr(it.description), 42, y, { width: contentW - 100 });
         doc.text(inr(it.amount), pageW - 120, y, { width: 78, align: "right" });
         y += 16;
-        if (y > doc.page.height - 80) {
+        if (y > doc.page.height - 90) {
           doc.addPage();
           y = 42;
         }
       }
+      y += 4;
     }
 
     // Total
     if (data.total) {
-      y += 6;
-      doc.moveTo(42, y).lineTo(pageW - 42, y).strokeColor(DARK).lineWidth(1.5).stroke();
-      y += 10;
-      doc.fillColor(DARK).fontSize(12).font("Helvetica-Bold").text("TOTAL", 42, y, { width: contentW - 100 });
-      doc.fillColor(RED).fontSize(14).font("Helvetica-Bold").text(inr(data.total), pageW - 120, y - 2, { width: 78, align: "right" });
-      y += 26;
+      doc.roundedRect(42, y, contentW, 40, 10).fill(RED);
+      doc.fillColor("#ffffff").fontSize(12).font("Helvetica-Bold").text("TOTAL PAID", 56, y + 13);
+      doc.fontSize(18).font("Helvetica-Bold").text(inr(data.total), pageW - 140, y + 10, { width: 98, align: "right" });
+      y += 52;
     }
 
     // Note
     if (data.note) {
-      y += 8;
       doc.fillColor(GREY).fontSize(9).font("Helvetica-Oblique").text(inr(data.note), 42, y, { width: contentW });
       y += 24;
     }
 
     // Footer
-    const footerY = doc.page.height - 50;
+    const footerY = doc.page.height - 56;
     doc.moveTo(42, footerY).lineTo(pageW - 42, footerY).strokeColor("#e5e7eb").lineWidth(1).stroke();
     doc.fillColor(GREY).fontSize(8).font("Helvetica").text(
-      "This is a computer generated receipt. Thank you for choosing " + gymName + ".",
+      "Computer generated receipt. Thank you for choosing " + gymName + ". No signature required.",
       42,
-      footerY + 8,
+      footerY + 10,
       { width: contentW, align: "center" },
     );
 

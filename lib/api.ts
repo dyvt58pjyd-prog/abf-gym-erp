@@ -391,11 +391,6 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json({ gym_name: g.gym_name, tagline: g.tagline });
   }
   if (method === "GET" && path === "/health") return json({ ok: true });
-  if (method === "GET" && path === "/test/pdf") {
-    const { buildReceiptPdf } = await import("./receipt");
-    const buf = await buildReceiptPdf({ gym: { gym_name: "All Body Fitness" }, title: "Test", invoice: "T-1", date: "2026-12-16", rows: [["A","B"]], note: "note" });
-    return new Response(new Uint8Array(buf), { status: 200, headers: { "Content-Type": "application/pdf", "Content-Disposition": "inline; filename=test.pdf" } });
-  }
 
   if (method === "POST" && path === "/auth/login") {
     const b = await body(req);
@@ -1007,6 +1002,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           ...(paid > 0 ? [["Amount paid", `Rs. ${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string]] : []),
           ...(balance > 0 ? [["Pending balance", `Rs. ${balance}`] as [string, string]] : []),
         ],
+        total: paid > 0 ? `Rs. ${paid}` : undefined,
         note: "Welcome to the gym. Keep this PDF as your membership receipt.",
       });
       await sendMail({ to: email, subject: `Welcome to ${g.gym_name} — ${name}`, text: `Welcome to ${g.gym_name}, ${name}!`, html: welcomeHtml, attachments: [{ filename: `welcome-${name.replace(/\s+/g, "-")}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
@@ -1166,6 +1162,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
             ["Invoice", invoice],
             ...(extraDue > 0 ? [["Pending balance", `Rs. ${extraDue}`] as [string, string]] : []),
           ],
+          total: `Rs. ${paid}`,
           note: "Thank you for renewing. Keep this PDF as your receipt.",
         });
         await sendMail({ to: member.email, subject: `${gm.gym_name} renewal receipt — ${invoice}`, text: `Renewal receipt ${invoice}`, html, attachments: [{ filename: `renewal-${invoice}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
@@ -1222,6 +1219,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
             ["Method", pickMethod(b.method)],
             ["Note", "Balance collected"],
           ],
+          total: `Rs. ${amount}`,
           note: "Thank you for your payment. Keep this PDF as your receipt.",
         });
         await sendMail({ to: member.email, subject: `${gm.gym_name} payment receipt — ${invoice}`, text: `Payment receipt ${invoice}`, html, attachments: [{ filename: `payment-${invoice}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
@@ -1323,6 +1321,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
             ["Method", pickMethod(b.method)],
             ...(String(b.note || "").trim() ? [["Note", String(b.note).trim()] as [string, string]] : []),
           ],
+          total: `Rs. ${amount}`,
           note: "Thank you for your payment. Keep this PDF as your receipt.",
         });
         await sendMail({ to: member.email, subject: `${gm.gym_name} payment receipt — ${invoice}`, text: `Payment receipt ${invoice}`, html, attachments: [{ filename: `payment-${invoice}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
@@ -1351,6 +1350,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
         ["Method", pay.method],
         ...(pay.note ? [["Note", pay.note] as [string, string]] : []),
       ],
+      total: `Rs. ${pay.amount}`,
       note: "Thank you for your payment. Keep this PDF as your receipt.",
     });
     return new Response(new Uint8Array(pdfBuf), {
@@ -1845,6 +1845,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
             ["Date", isDate(b.date) ? b.date : todayStr()],
             ["Method", pickMethod(b.method)],
           ],
+          total: `Rs. ${total}`,
           note: "Thank you for your purchase. Keep this PDF as your receipt.",
         });
         await sendMail({ to: member.email, subject: `${gm.gym_name} store receipt — ${prod.name}`, text: `Store receipt ${prod.name}`, html, attachments: [{ filename: `store-${prod.name.replace(/\s+/g, "-")}.pdf`, content: pdfBuf, contentType: "application/pdf" }] });
@@ -2885,24 +2886,31 @@ function escHtml(s: unknown): string {
     .replace(/"/g, "&quot;");
 }
 function emailHtml(gym: any, title: string, rowsHtml: string): string {
+  const name = escHtml(gym?.gym_name || "Gym");
+  const addr = escHtml(gym?.address || "");
+  const phone = gym?.phone ? escHtml(gym.phone) : "";
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
-  body{margin:0;padding:0;background:#070709;font-family:Arial,Helvetica,sans-serif;color:#f3f3f6;}
-  .wrap{max-width:580px;margin:0 auto;padding:24px 16px;}
-  .card{background:#111116;border:1px solid #1e1e26;border-radius:14px;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.5);}
-  .head{background:linear-gradient(135deg,#ff2d3d,#e50914 55%,#9c0810);color:#fff;padding:22px 26px;}
-  .head h1{margin:0;font-size:20px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;}
-  .head p{margin:6px 0 0;opacity:.92;font-size:13px;}
-  .body{padding:24px 26px;background:#111116;}
-  .row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #1e1e26;font-size:14px;}
+  body{margin:0;padding:0;background:radial-gradient(1200px 600px at 50% -20%,rgba(229,9,20,.18),transparent 60%),#070709;font-family:Arial,Helvetica,sans-serif;color:#f3f3f6;}
+  .wrap{max-width:600px;margin:0 auto;padding:28px 16px;}
+  .card{background:#111116;border:1px solid #1e1e26;border-radius:18px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.6),0 0 0 1px rgba(229,9,20,.15);}
+  .head{position:relative;background:linear-gradient(135deg,#ff2d3d 0%,#e50914 45%,#7e060d 100%);color:#fff;padding:30px 30px 26px;overflow:hidden;}
+  .head::after{content:"";position:absolute;right:-40px;top:-40px;width:160px;height:160px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.18),transparent 70%);}
+  .head h1{margin:0;font-size:22px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;text-shadow:0 2px 12px rgba(0,0,0,.35);}
+  .head p{margin:8px 0 0;opacity:.95;font-size:13px;font-weight:600;letter-spacing:.02em;}
+  .body{padding:26px 30px;background:#111116;}
+  .section{margin-bottom:6px;}
+  .row{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid #1e1e26;font-size:14px;gap:16px;}
   .row:last-child{border-bottom:none;}
-  .label{color:#8e8e9a;}
-  .val{font-weight:600;color:#f3f3f6;}
-  .note{margin-top:14px;font-size:13px;color:#a1a1ad;line-height:1.5;}
-  .foot{padding:16px 26px;background:#0b0b0f;color:#5f5f6c;font-size:12px;line-height:1.5;border-top:1px solid #1e1e26;}
+  .label{color:#8e8e9a;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;}
+  .val{font-weight:700;color:#fff;font-size:14px;text-align:right;word-break:break-word;}
+  .note{margin-top:18px;font-size:13px;color:#a1a1ad;line-height:1.6;padding:14px 16px;background:rgba(229,9,20,.06);border:1px solid rgba(229,9,20,.22);border-radius:10px;}
+  .foot{padding:18px 30px;background:#0b0b0f;color:#5f5f6c;font-size:11.5px;line-height:1.6;border-top:1px solid #1e1e26;}
+  .foot strong{color:#8e8e9a;}
+  .badge{display:inline-block;margin-top:10px;padding:4px 10px;border-radius:999px;background:rgba(229,9,20,.12);border:1px solid rgba(229,9,20,.35);color:#ff6b73;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;}
   </style></head><body><div class="wrap"><div class="card">
-  <div class="head"><h1>${escHtml(gym?.gym_name || "Gym")}</h1><p>${escHtml(title)}</p></div>
-  <div class="body">${rowsHtml}</div>
-  <div class="foot">${escHtml(gym?.address || "")}${gym?.phone ? " · " + escHtml(gym.phone) : ""}<br/>This is an automated message from ${escHtml(gym?.gym_name || "the gym")}. Please do not reply.</div>
+  <div class="head"><h1>${name}</h1><p>${escHtml(title)}</p></div>
+  <div class="body"><div class="section">${rowsHtml}</div></div>
+  <div class="foot">${addr}${phone ? " · " + phone : ""}<br/><strong>Automated message.</strong> Please do not reply. Keep the attached PDF as your receipt.</div>
   </div></div></body></html>`;
 }
 function rowsHtml(pairs: [string, string][]): string {
