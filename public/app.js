@@ -1876,6 +1876,7 @@
       const loyalty = e.target.closest("[data-loyalty]");
       const badges = e.target.closest("[data-badges]");
       const waiver = e.target.closest("[data-waiver]");
+      const aicoach = e.target.closest("[data-aicoach]");
       const renew = e.target.closest("[data-renew]");
       const edit = e.target.closest("[data-edit]");
       const del = e.target.closest("[data-del]");
@@ -1917,6 +1918,9 @@
       } else if (waiver) {
         const m = find(waiver.dataset.waiver);
         if (m) openWaiverModal(m);
+      } else if (aicoach) {
+        const m = find(aicoach.dataset.aicoach);
+        if (m) openAiCoachModal(m);
       } else if (renew) {
         const m = find(renew.dataset.renew);
         if (m) openRenewModal(m);
@@ -1961,7 +1965,8 @@
             `<button class="icon-btn" data-progress="${m.id}" title="Body progress" aria-label="Body progress">${ic.activity}</button>`,
             `<button class="icon-btn" data-loyalty="${m.id}" title="Loyalty points" aria-label="Loyalty points">${ic.star || ic.trophy}</button>`,
             `<button class="icon-btn" data-badges="${m.id}" title="Badges" aria-label="Badges">${ic.trophy || ic.star}</button>`,
-            `<button class="icon-btn" data-waiver="${m.id}" title="PAR-Q waiver" aria-label="PAR-Q waiver">${ic.clipboard}</button>`, 
+            `<button class="icon-btn" data-waiver="${m.id}" title="PAR-Q waiver" aria-label="PAR-Q waiver">${ic.clipboard}</button>`,
+            `<button class="icon-btn" data-aicoach="${m.id}" title="AI coach plan" aria-label="AI coach plan">${ic.spark}</button>`, 
             state.caps.manage_members && m.phone
               ? `<a class="icon-btn" target="_blank" rel="noopener" title="Send WhatsApp reminder" aria-label="Send WhatsApp reminder" href="${esc(
                   waLink(
@@ -2684,6 +2689,53 @@
       </div>
     `;
     openModal({ title: "Badges", subtitle: member.name, body });
+  }
+
+  async function openAiCoachModal(member) {
+    const body = `
+      <div class="card" style="padding:12px;margin-bottom:12px">
+        <div class="cell-name">${esc(member.name)}</div>
+        <div class="cell-sub">Generate an AI workout + diet plan and save it to this member.</div>
+      </div>
+      <form id="aicoach-form" class="form">
+        <div class="form-row">
+          <label class="field"><span>Goal</span>
+            <select class="input select" name="goal">
+              <option value="general_fitness">General fitness</option>
+              <option value="weight_loss">Weight loss</option>
+              <option value="muscle_gain">Muscle gain</option>
+              <option value="strength">Strength</option>
+              <option value="endurance">Endurance</option>
+            </select>
+          </label>
+          <label class="field"><span>Level</span>
+            <select class="input select" name="level">
+              <option value="beginner">Beginner</option>
+              <option value="intermediate">Intermediate</option>
+              <option value="advanced">Advanced</option>
+            </select>
+          </label>
+        </div>
+        <button type="submit" class="btn btn-primary">Generate Plan</button>
+      </form>
+      <div id="aicoach-result" style="margin-top:12px"></div>
+    `;
+    const modal = openModal({ title: "AI Coach", subtitle: member.name, body });
+    const form = $("#aicoach-form", modal);
+    const result = $("#aicoach-result", modal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      result.innerHTML = `<div class="empty-mini">Generating plan…</div>`;
+      try {
+        const r = await api("/ai/coach", { method: "POST", body: { member_id: member.id, goal: String(fd.get("goal")), level: String(fd.get("level")) } });
+        result.innerHTML = `<div class="card" style="padding:12px;white-space:pre-wrap;font-size:13px">${esc(r.content)}</div>`;
+        toast("AI plan saved to member.", "ok");
+      } catch (err) {
+        result.innerHTML = `<div class="empty-mini">${esc(err.message)}</div>`;
+        toast(err.message, "err");
+      }
+    });
   }
 
   async function openRenewModal(member) {

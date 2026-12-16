@@ -3267,6 +3267,51 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json(rows);
   }
 
+  /* =============================== AI COACH ============================ */
+  if (method === "POST" && path === "/ai/coach") {
+    if (!caps.manage_training && !caps.manage_members) return forbidden();
+    const b = await body(req);
+    const memberId = Number(b.member_id);
+    const member = await getMember(memberId);
+    if (!member) return err("Member not found.");
+    const goal = String(b.goal || "general_fitness").trim();
+    const level = String(b.level || "beginner").trim();
+    const apiKey = process.env.FREEMODEL_API_KEY;
+    if (!apiKey) return err("AI key is not configured on the server.");
+    const model = process.env.FREEMODEL_MODEL || "gpt-6-luna";
+    const prompt = `You are a certified fitness coach. Create a concise 4-week workout plan and a simple diet guideline for ${member.name}. Goal: ${goal}. Level: ${level}. Include warm-up, 3 training days per week, rest days, and basic nutrition tips. Keep it under 900 words. Use bullet points.`;
+    let resp;
+    try {
+      resp = await fetch("https://freemodel.in/v1/chat/completions", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: prompt }],
+          max_tokens: 900,
+          temperature: 0.7,
+        }),
+      });
+    } catch (e) {
+      return err("AI request failed.");
+    }
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      return err(`AI request failed (${resp.status}). ${txt.slice(0, 120)}`);
+    }
+    const data = await resp.json();
+    const content = String(data?.choices?.[0]?.message?.content || "").trim();
+    if (!content) return err("AI returned an empty response.");
+    await run("INSERT INTO workout_plans (member_id, title, goal, content) VALUES (?, ?, ?, ?)", [
+      memberId,
+      `AI Coach Plan (${goal})`,
+      goal,
+      content,
+    ]);
+    await audit(user, "ai", `Generated AI coach plan for ${member.name}`);
+    return json({ ok: true, content });
+  }
+
   return notFound();
 }
 
