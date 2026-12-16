@@ -85,6 +85,22 @@ Copy `.env.example` to `.env.local` for local work. Never commit `.env*` files.
 | `SESSION_SECRET` | Production | Random string used to sign login cookies: `openssl rand -hex 32` |
 | `OWNER_PASSWORD` | Optional | Password for the seeded `owner` account (default `abf123`) |
 | `DEMO_PASSWORD` | Optional | Password for the seeded demo logins: reception, trainer, member (default `abf123`) |
+| `BROWSERLESS_TOKEN` | Optional | Browserless API token for the remote browser example |
+
+## Browserless remote browser (optional)
+
+`scripts/browserless-example.mjs` connects Playwright (`playwright-core`) to a Browserless managed Chromium browser and prints the title of https://example.com/. It is a small standalone example; the app does not use it.
+
+1. Create a free account at https://browserless.io/account/ and copy the API token.
+2. Install the client: `npm install -D playwright-core`.
+3. Put the token in `.env.local`: `BROWSERLESS_TOKEN=your-token`. Do not commit it.
+4. Run the example:
+
+```bash
+node --env-file-if-exists=.env.local scripts/browserless-example.mjs
+```
+
+The expected output is `The page's title is: Example Domain`. The script reads `BROWSERLESS_TOKEN` from the environment and connects to `wss://production-sfo.browserless.io?token=...`. Change the host to `production-lon.browserless.io` for the Europe region.
 
 ## Email (SMTP) setup
 

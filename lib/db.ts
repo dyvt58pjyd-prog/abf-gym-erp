@@ -99,6 +99,8 @@ const SCHEMA = [
     password_hash TEXT NOT NULL,
     name TEXT NOT NULL,
     email TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    address TEXT DEFAULT '',
     role TEXT NOT NULL DEFAULT 'reception',
     member_id INTEGER,
     active INTEGER NOT NULL DEFAULT 1,
@@ -433,6 +435,8 @@ const SCHEMA = [
 
 const MIGRATIONS = [
   `ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''`,
+  `ALTER TABLE users ADD COLUMN phone TEXT DEFAULT ''`,
+  `ALTER TABLE users ADD COLUMN address TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN photo TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN balance REAL NOT NULL DEFAULT 0`,
   `ALTER TABLE members ADD COLUMN height_cm REAL`,

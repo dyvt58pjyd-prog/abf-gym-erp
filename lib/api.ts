@@ -2884,7 +2884,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
   if (method === "GET" && path === "/users") {
     if (!caps.manage_settings) return forbidden();
     return json(
-      await all<any>("SELECT id, username, name, email, role, member_id, active, created_at FROM users ORDER BY id ASC"),
+      await all<any>("SELECT id, username, name, email, phone, address, role, member_id, active, created_at FROM users ORDER BY id ASC"),
     );
   }
   if (method === "POST" && path === "/users") {
@@ -2894,12 +2894,18 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const username = String(b.username || "").trim().toLowerCase();
     const password = String(b.password || "");
     const email = String(b.email || "").trim();
+    const phone = String(b.phone || "").trim();
+    const address = String(b.address || "").trim();
     const role = String(b.role || "") as Role;
     if (!name) return err("Name is required.");
     if (!/^[a-z0-9._-]{3,30}$/.test(username)) return err("Username must be 3 to 30 characters: letters, numbers, dot, dash, underscore.");
     if (password.length < 6) return err("Password must be at least 6 characters.");
     if (email && !isEmail(email)) return err("Enter a valid email address.");
     if (!ROLES.includes(role)) return err("Select a valid role.");
+    if (role !== "member") {
+      if (!phone) return err("Mobile number is required.");
+      if (!address) return err("Address is required.");
+    }
     let memberId: number | null = null;
     if (role === "member") {
       const m = await getMember(Number(b.member_id));
@@ -2908,11 +2914,13 @@ async function handleInner(req: NextRequest): Promise<Response> {
     }
     const exists = await one<{ id: number }>("SELECT id FROM users WHERE lower(username) = ?", [username]);
     if (exists) return err("That username is already used.");
-    const res = await run("INSERT INTO users (username, password_hash, name, email, role, member_id, active) VALUES (?, ?, ?, ?, ?, ?, 1)", [
+    const res = await run("INSERT INTO users (username, password_hash, name, email, phone, address, role, member_id, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)", [
       username,
       hashPassword(password),
       name,
       email,
+      phone,
+      address,
       role,
       memberId,
     ]);
@@ -2930,12 +2938,18 @@ async function handleInner(req: NextRequest): Promise<Response> {
       const name = b.name !== undefined ? String(b.name).trim() : row.name;
       const username = b.username !== undefined ? String(b.username).trim().toLowerCase() : row.username;
       const email = b.email !== undefined ? String(b.email).trim() : (row.email || "");
+      const phone = b.phone !== undefined ? String(b.phone).trim() : (row.phone || "");
+      const address = b.address !== undefined ? String(b.address).trim() : (row.address || "");
       const role = b.role !== undefined ? String(b.role) : row.role;
       const active = b.active !== undefined ? (b.active ? 1 : 0) : row.active;
       if (!name) return err("Name is required.");
       if (!/^[a-z0-9._-]{3,30}$/.test(username)) return err("Username must be 3 to 30 characters: letters, numbers, dot, dash, underscore.");
       if (email && !isEmail(email)) return err("Enter a valid email address.");
       if (!ROLES.includes(role as Role)) return err("Select a valid role.");
+      if (role !== "member") {
+        if (!phone) return err("Mobile number is required.");
+        if (!address) return err("Address is required.");
+      }
       const dup = await one<{ id: number }>("SELECT id FROM users WHERE lower(username) = ? AND id <> ?", [username, id]);
       if (dup) return err("That username is already used.");
       if (id === user.id && (role !== user.role || !active)) return err("You cannot change your own role or disable yourself.");
@@ -2955,10 +2969,12 @@ async function handleInner(req: NextRequest): Promise<Response> {
         if (String(b.password).length < 6) return err("Password must be at least 6 characters.");
         passwordHash = hashPassword(String(b.password));
       }
-      await run("UPDATE users SET name = ?, username = ?, email = ?, role = ?, member_id = ?, active = ?, password_hash = ? WHERE id = ?", [
+      await run("UPDATE users SET name = ?, username = ?, email = ?, phone = ?, address = ?, role = ?, member_id = ?, active = ?, password_hash = ? WHERE id = ?", [
         name,
         username,
         email,
+        phone,
+        address,
         role,
         memberId,
         active,

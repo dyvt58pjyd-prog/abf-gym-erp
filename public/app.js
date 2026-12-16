@@ -427,7 +427,7 @@
         </div>
         <div class="auth-card" id="auth-card">
           <div class="auth-logo-card">
-            <img src="/logo.png" alt="${esc(info.gym_name || "All Body Fitness")} logo" class="auth-logo" width="640" height="386" />
+            <img src="/logo.png" alt="${esc(info.gym_name || "All Body Fitness")} logo" class="auth-logo" width="640" height="362" />
           </div>
           <div class="auth-hello">Welcome back</div>
           <div class="auth-sub">${esc(info.tagline || "Staff & member portal")} · Sign in to continue</div>
@@ -889,7 +889,7 @@
         <div class="sidebar-overlay" id="sidebar-overlay"></div>
         <aside class="sidebar" id="sidebar">
           <a class="brand-logo-link" href="#/dashboard" aria-label="ABF — All Body Fitness home">
-            <img src="/logo.png" alt="ABF — All Body Fitness" class="brand-logo" width="640" height="386" />
+            <img src="/logo.png" alt="ABF — All Body Fitness" class="brand-logo" width="640" height="362" />
           </a>
           <nav class="nav" id="nav" aria-label="Main"></nav>
           <div class="sidebar-foot">
@@ -2049,8 +2049,14 @@
       labeled
         ? `<a class="${aCls}" href="${href}" target="_blank" rel="noopener">${icon} <span>${label}</span></a>`
         : `<a class="${aCls}" target="_blank" rel="noopener" title="${label}" aria-label="${label}" href="${href}">${icon}</a>`;
-    const items = [
+    // Primary actions shown inline
+    const primary = [
       btn(`data-profile="${m.id}"`, ic.user, "Profile"),
+      state.caps.manage_payments ? `<button class="btn btn-primary btn-sm member-action-btn" data-renew="${m.id}">${ic.money} Renew</button>` : "",
+      state.caps.manage_members ? btn(`data-edit="${m.id}"`, ic.edit, "Edit") : "",
+    ].filter(Boolean).join("");
+    // Secondary actions in dropdown
+    const secondary = [
       btn(`data-pass="${m.id}"`, ic.qr, "QR Pass"),
       btn(`data-progress="${m.id}"`, ic.activity, "Progress"),
       btn(`data-loyalty="${m.id}"`, ic.star || ic.trophy, "Points"),
@@ -2079,15 +2085,17 @@
       state.caps.manage_members && m.status === "frozen"
         ? btn(`data-unfreeze="${m.id}"`, ic.play, "Unfreeze")
         : "",
-      state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm member-action-btn" data-renew="${m.id}">${ic.money} Renew</button>` : "",
       state.caps.manage_members
-        ? btn(`data-edit="${m.id}"`, ic.edit, "Edit") + (labeled
-            ? `<button class="btn btn-ghost btn-sm member-action-btn danger" data-del="${m.id}">${ic.trash} <span>Delete</span></button>`
-            : `<button class="icon-btn danger" data-del="${m.id}" title="Delete" aria-label="Delete">${ic.trash}</button>`)
+        ? `<button class="btn btn-ghost btn-sm member-action-btn danger" data-del="${m.id}">${ic.trash} <span>Delete</span></button>`
         : "",
-    ];
-    // fix renew button: use a distinct icon if available
-    return items.join("");
+    ].filter(Boolean);
+    const dropdown = secondary.length
+      ? `<div class="action-dropdown" data-dropdown="${m.id}">
+           <button class="btn btn-ghost btn-sm member-action-btn" data-menu-toggle="${m.id}" aria-haspopup="true" aria-expanded="false">${ic.more || "⋯"} More</button>
+           <div class="action-menu" data-menu="${m.id}" hidden>${secondary.join("")}</div>
+         </div>`
+      : "";
+    return `<div class="member-actions-wrap">${primary}${dropdown}</div>`;
   }
 
   const MEMBERS_PAGE_SIZE = 12;
@@ -2134,6 +2142,18 @@
           renderMembersTable(state.members);
         });
       });
+      wrap.querySelectorAll("[data-menu-toggle]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const id = btn.dataset.menuToggle;
+          const menu = wrap.querySelector(`[data-menu="${id}"]`);
+          if (!menu) return;
+          const willOpen = menu.hidden;
+          wrap.querySelectorAll(".action-menu").forEach((m) => { m.hidden = true; });
+          wrap.querySelectorAll("[data-menu-toggle]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+          if (willOpen) { menu.hidden = false; btn.setAttribute("aria-expanded", "true"); }
+        });
+      });
       return;
     }
     wrap.innerHTML = `<div class="table-wrap"><table class="table">
@@ -2157,6 +2177,18 @@
         if (btn.dataset.page === "prev" && (state.membersPage || 1) > 1) state.membersPage--;
         if (btn.dataset.page === "next") state.membersPage = (state.membersPage || 1) + 1;
         renderMembersTable(state.members);
+      });
+    });
+    wrap.querySelectorAll("[data-menu-toggle]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.menuToggle;
+        const menu = wrap.querySelector(`[data-menu="${id}"]`);
+        if (!menu) return;
+        const willOpen = menu.hidden;
+        wrap.querySelectorAll(".action-menu").forEach((m) => { m.hidden = true; });
+        wrap.querySelectorAll("[data-menu-toggle]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+        if (willOpen) { menu.hidden = false; btn.setAttribute("aria-expanded", "true"); }
       });
     });
   }
@@ -5197,12 +5229,13 @@
 
     const usersTable = users.length
       ? `<div class="table-wrap"><table class="table">
-          <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th class="ta-right">Actions</th></tr></thead>
+          <thead><tr><th>Name</th><th>Username</th><th>Mobile</th><th>Role</th><th>Status</th><th class="ta-right">Actions</th></tr></thead>
           <tbody>${users
             .map(
               (u) => `<tr>
                 <td><div class="member-cell">${avatar(u.name)}<span class="cell-name">${esc(u.name)}</span></div></td>
                 <td><span class="cell-sub">${esc(u.username)}</span></td>
+                <td><span class="cell-sub">${esc(u.phone || "—")}</span></td>
                 <td>${pill(u.role === "owner" ? "expired" : u.role === "member" ? "frozen" : "active", cap(u.role))}</td>
                 <td>${u.active ? pill("active", "Active") : pill("inactive", "Disabled")}</td>
                 <td class="ta-right"><div class="row-actions">
@@ -5540,7 +5573,11 @@
             <label class="field"><span>Display name *</span><input class="input" name="name" required value="${esc(user?.name || "")}" /></label>
             <label class="field"><span>Username *</span><input class="input" name="username" required value="${esc(user?.username || "")}" placeholder="e.g. reception1" autocomplete="off" /></label>
           </div>
-          <label class="field"><span>Email (for email sign-in)</span><input class="input" type="email" name="email" value="${esc(user?.email || "")}" placeholder="name@example.com" autocomplete="off" /></label>
+          <div class="form-row">
+            <label class="field"><span>Mobile number *</span><input class="input" name="phone" required value="${esc(user?.phone || "")}" placeholder="e.g. 9876543210" autocomplete="off" /></label>
+            <label class="field"><span>Email (for email sign-in)</span><input class="input" type="email" name="email" value="${esc(user?.email || "")}" placeholder="name@example.com" autocomplete="off" /></label>
+          </div>
+          <label class="field"><span>Address *</span><textarea class="input" name="address" rows="2" required placeholder="Full address">${esc(user?.address || "")}</textarea></label>
           <div class="form-row">
             <label class="field"><span>Role *</span><select class="input select" name="role" id="user-role">${options(roleOpts, user?.role || "reception")}</select></label>
             <label class="field"><span>${isEdit ? "New password (optional)" : "Password *"}</span><input class="input" type="password" name="password" ${isEdit ? "" : "required"} minlength="6" autocomplete="new-password" placeholder="${isEdit ? "Leave empty to keep current" : "At least 6 characters"}" /></label>
@@ -5552,9 +5589,16 @@
       });
       const form = $("#user-form", modal);
       const roleSel = $("#user-role", modal);
-      roleSel.addEventListener("change", () => {
-        $("#user-member-field", modal).style.display = roleSel.value === "member" ? "" : "none";
-      });
+      const phoneField = form.querySelector('[name="phone"]');
+      const addressField = form.querySelector('[name="address"]');
+      const syncRequired = () => {
+        const isMember = roleSel.value === "member";
+        $("#user-member-field", modal).style.display = isMember ? "" : "none";
+        if (phoneField) phoneField.required = !isMember;
+        if (addressField) addressField.required = !isMember;
+      };
+      roleSel.addEventListener("change", syncRequired);
+      syncRequired();
       $("[data-cancel]", form).addEventListener("click", closeModal);
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -5563,6 +5607,8 @@
           name: String(fd.get("name") || "").trim(),
           username: String(fd.get("username") || "").trim().toLowerCase(),
           email: String(fd.get("email") || "").trim(),
+          phone: String(fd.get("phone") || "").trim(),
+          address: String(fd.get("address") || "").trim(),
           role: String(fd.get("role") || "reception"),
           password: String(fd.get("password") || ""),
           member_id: fd.get("member_id") ? Number(fd.get("member_id")) : null,
