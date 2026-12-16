@@ -226,6 +226,37 @@ const SCHEMA = [
     detail TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    category TEXT DEFAULT '',
+    amount REAL NOT NULL,
+    method TEXT NOT NULL DEFAULT 'Cash',
+    date TEXT NOT NULL,
+    note TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS equipment (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    qty INTEGER NOT NULL DEFAULT 1,
+    condition TEXT NOT NULL DEFAULT 'good',
+    purchased_on TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS progress (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    weight REAL,
+    body_fat REAL,
+    chest REAL,
+    waist REAL,
+    arms REAL,
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
 ];
 
 /* ------------------------------- seed ------------------------------- */
@@ -384,6 +415,54 @@ async function seed() {
       "New Morning HIIT batch",
       "Morning HIIT now starts at 6:30 AM every Monday. Book your slot at the front desk.",
     ]);
+  }
+
+  const equipCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM equipment");
+  if (Number(equipCount?.n ?? 0) === 0) {
+    const eq = (name: string, qty: number, condition: string, purchased_on: string, notes = "") =>
+      run("INSERT INTO equipment (name, qty, condition, purchased_on, notes) VALUES (?, ?, ?, ?, ?)", [
+        name,
+        qty,
+        condition,
+        purchased_on,
+        notes,
+      ]);
+    await eq("Treadmill", 4, "good", addDays(todayStr(), -240));
+    await eq("Dumbbell set (5–25 kg)", 6, "good", addDays(todayStr(), -400));
+    await eq("Rowing machine", 2, "needs_service", addDays(todayStr(), -300), "Belt slips at high speed");
+    await eq("Bench press station", 3, "good", addDays(todayStr(), -180));
+    await eq("Cable crossover", 1, "good", addDays(todayStr(), -90));
+  }
+
+  const expenseCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM expenses");
+  if (Number(expenseCount?.n ?? 0) === 0) {
+    const ex = (title: string, category: string, amount: number, method: string, date: string) =>
+      run("INSERT INTO expenses (title, category, amount, method, date) VALUES (?, ?, ?, ?, ?)", [
+        title,
+        category,
+        amount,
+        method,
+        date,
+      ]);
+    await ex("Electricity bill", "Electricity", 4200, "UPI", addDays(todayStr(), -6));
+    await ex("Trainer salary — Rahul", "Salary", 12000, "Bank", addDays(todayStr(), -4));
+    await ex("Rowing machine service", "Maintenance", 1800, "Cash", addDays(todayStr(), -10));
+  }
+
+  const progressCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM progress");
+  if (Number(progressCount?.n ?? 0) === 0) {
+    const m = await one<{ id: number; name: string }>("SELECT id, name FROM members WHERE name = 'Aarav Sharma' LIMIT 1");
+    if (m) {
+      const t = todayStr();
+      await run(
+        "INSERT INTO progress (member_id, date, weight, body_fat, chest, waist, arms, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [m.id, addDays(t, -30), 78.5, 22, 98, 92, 33, "Starting measurements"],
+      );
+      await run(
+        "INSERT INTO progress (member_id, date, weight, body_fat, chest, waist, arms, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [m.id, addDays(t, -2), 76.2, 20.4, 99, 89.5, 34, "Feeling stronger"],
+      );
+    }
   }
 }
 

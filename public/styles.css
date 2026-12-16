@@ -647,7 +647,21 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(0.7) sepi
   .brand-logo { width: auto; height: 44px; max-width: none; border-radius: 10px; padding: 4px 7px; }
 }
 
+/* v3 — account, expenses, equipment, progress */
+.form-row.cols-4 { grid-template-columns: repeat(4, 1fr); }
+.profile-row { display: flex; align-items: center; gap: 14px; }
+.profile-row .avatar { width: 52px; height: 52px; font-size: 18px; }
+.amount-cell.neg { color: #ff6b74; }
+.empty-mini { padding: 14px 4px; color: var(--muted); font-size: 13px; }
+#expenses-card { margin-top: 18px; }
+.progress-list { max-height: 300px; overflow-y: auto; }
+
+@media (max-width: 880px) {
+  .form-row.cols-4 { grid-template-columns: repeat(2, 1fr); }
+}
+
 @media (max-width: 580px) {
   .receipt-rows { grid-template-columns: 1fr; }
   .topbar-actions { flex-wrap: wrap; }
+  .form-row.cols-4 { grid-template-columns: 1fr; }
 }

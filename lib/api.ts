@@ -30,7 +30,7 @@ async function body(req: Request): Promise<any> {
 }
 
 const METHODS = ["Cash", "UPI", "Card", "Bank"];
-const ROLES: Role[] = ["owner", "reception", "trainer", "member"];
+const ROLES: Role[] = ["owner", "reception", "trainer", "member", "store", "auditor"];
 const pickMethod = (m: unknown) => (METHODS.includes(String(m)) ? String(m) : "Cash");
 
 const isDate = (s: unknown): s is string =>
@@ -230,16 +230,37 @@ async function insightsData() {
      GROUP BY m.id ORDER BY total DESC, m.name LIMIT 5`,
   );
   const methods = await all<any>("SELECT method, COALESCE(SUM(amount), 0) AS total, COUNT(*) AS n FROM payments GROUP BY method ORDER BY total DESC");
+  const monthKey = t.slice(0, 7);
   const revenueTotal = Number(
     (await one<{ total: number }>("SELECT COALESCE(SUM(amount), 0) AS total FROM payments"))?.total ?? 0,
   );
   const paymentsCount = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM payments"))?.n ?? 0);
   const attendanceThisMonth = Number(
-    (await one<{ n: number }>("SELECT COUNT(*) AS n FROM attendance WHERE substr(date, 1, 7) = ?", [t.slice(0, 7)]))?.n ?? 0,
+    (await one<{ n: number }>("SELECT COUNT(*) AS n FROM attendance WHERE substr(date, 1, 7) = ?", [monthKey]))?.n ?? 0,
   );
   const membersTotal = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM members"))?.n ?? 0);
   const trainersCount = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM trainers WHERE active = 1"))?.n ?? 0);
   const bookingsToday = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM bookings WHERE date = ?", [t]))?.n ?? 0);
+  const revenueThisMonth = Number(
+    (await one<{ total: number }>("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE substr(date, 1, 7) = ?", [monthKey]))?.total ?? 0,
+  );
+  const expensesThisMonth = Number(
+    (await one<{ total: number }>("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses WHERE substr(date, 1, 7) = ?", [monthKey]))?.total ?? 0,
+  );
+  const expensesTotal = Number(
+    (await one<{ total: number }>("SELECT COALESCE(SUM(amount), 0) AS total FROM expenses"))?.total ?? 0,
+  );
+  const netThisMonth = revenueThisMonth - expensesThisMonth;
+
+  const leaderboard = await all<any>(
+    `SELECT m.id, m.name, COUNT(a.id) AS visits, MAX(a.date) AS last_visit
+     FROM members m JOIN attendance a ON a.member_id = m.id AND substr(a.date, 1, 7) = ?
+     GROUP BY m.id ORDER BY visits DESC, m.name ASC LIMIT 8`,
+    [monthKey],
+  );
+  const referrals = await all<any>(
+    `SELECT referred_by, COUNT(*) AS n FROM members WHERE TRIM(referred_by) <> '' GROUP BY referred_by ORDER BY n DESC, referred_by ASC LIMIT 8`,
+  );
 
   return {
     monthly,
@@ -247,7 +268,20 @@ async function insightsData() {
     planSplit,
     topMembers,
     methods,
-    totals: { revenueTotal, paymentsCount, attendanceThisMonth, membersTotal, trainersCount, bookingsToday },
+    leaderboard,
+    referrals,
+    totals: {
+      revenueTotal,
+      paymentsCount,
+      attendanceThisMonth,
+      membersTotal,
+      trainersCount,
+      bookingsToday,
+      revenueThisMonth,
+      expensesThisMonth,
+      expensesTotal,
+      netThisMonth,
+    },
   };
 }
 
@@ -1017,6 +1051,149 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json({ ok: true, total }, 201);
   }
 
+  /* ============================== EXPENSES ============================ */
+  if (method === "GET" && path === "/expenses") {
+    if (isMember) return forbidden();
+    return json(await all<any>("SELECT * FROM expenses ORDER BY date DESC, id DESC LIMIT 100"));
+  }
+  if (method === "POST" && path === "/expenses") {
+    if (!caps.manage_payments) return forbidden();
+    const b = await body(req);
+    const title = String(b.title || "").trim();
+    const amount = Number(b.amount);
+    if (!title) return err("Expense title is required.");
+    if (!(amount > 0)) return err("Amount must be more than 0.");
+    const res = await run("INSERT INTO expenses (title, category, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
+      title,
+      String(b.category || "").trim(),
+      amount,
+      pickMethod(b.method),
+      isDate(b.date) ? b.date : todayStr(),
+      String(b.note || "").trim(),
+    ]);
+    await audit(user, "expense", `Added expense ${title} of ₹${amount}`);
+    return json({ id: res.id }, 201);
+  }
+  const expenseMatch = path.match(/^\/expenses\/(\d+)$/);
+  if (expenseMatch && method === "DELETE") {
+    if (!caps.manage_payments) return forbidden();
+    const row = await one<any>("SELECT * FROM expenses WHERE id = ?", [Number(expenseMatch[1])]);
+    if (!row) return notFound();
+    await run("DELETE FROM expenses WHERE id = ?", [row.id]);
+    await audit(user, "expense", `Deleted expense ${row.title}`);
+    return json({ ok: true });
+  }
+
+  /* ============================== EQUIPMENT =========================== */
+  if (method === "GET" && path === "/equipment") {
+    if (isMember) return forbidden();
+    return json(await all<any>("SELECT * FROM equipment ORDER BY name ASC"));
+  }
+  if (method === "POST" && path === "/equipment") {
+    if (!caps.manage_training) return forbidden();
+    const b = await body(req);
+    const name = String(b.name || "").trim();
+    if (!name) return err("Equipment name is required.");
+    const qty = Number(b.qty);
+    if (!Number.isInteger(qty) || qty < 1) return err("Quantity must be 1 or more.");
+    const condition = ["good", "needs_service", "broken"].includes(b.condition) ? b.condition : "good";
+    const res = await run("INSERT INTO equipment (name, qty, condition, purchased_on, notes) VALUES (?, ?, ?, ?, ?)", [
+      name,
+      qty,
+      condition,
+      isDate(b.purchased_on) ? b.purchased_on : "",
+      String(b.notes || "").trim(),
+    ]);
+    await audit(user, "equipment", `Added equipment ${name}`);
+    return json({ id: res.id }, 201);
+  }
+  const equipMatch = path.match(/^\/equipment\/(\d+)$/);
+  if (equipMatch) {
+    if (!caps.manage_training) return forbidden();
+    const id = Number(equipMatch[1]);
+    const row = await one<any>("SELECT * FROM equipment WHERE id = ?", [id]);
+    if (!row) return notFound();
+    if (method === "PUT") {
+      const b = await body(req);
+      const name = b.name !== undefined ? String(b.name).trim() : row.name;
+      if (!name) return err("Equipment name is required.");
+      const qty = b.qty !== undefined ? Number(b.qty) : row.qty;
+      if (!Number.isInteger(qty) || qty < 1) return err("Quantity must be 1 or more.");
+      const condition = b.condition !== undefined ? ([ "good", "needs_service", "broken" ].includes(b.condition) ? b.condition : "good") : row.condition;
+      await run("UPDATE equipment SET name = ?, qty = ?, condition = ?, purchased_on = ?, notes = ? WHERE id = ?", [
+        name,
+        qty,
+        condition,
+        b.purchased_on !== undefined ? (isDate(b.purchased_on) ? b.purchased_on : "") : row.purchased_on,
+        b.notes !== undefined ? String(b.notes).trim() : row.notes,
+        id,
+      ]);
+      await audit(user, "equipment", `Updated equipment ${name}`);
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await run("DELETE FROM equipment WHERE id = ?", [id]);
+      await audit(user, "equipment", `Deleted equipment ${row.name}`);
+      return json({ ok: true });
+    }
+  }
+
+  /* =============================== PROGRESS =========================== */
+  const progMatch = path.match(/^\/members\/(\d+)\/progress$/);
+  if (progMatch) {
+    const memberId = Number(progMatch[1]);
+    const member = await getMember(memberId);
+    if (!member) return notFound();
+    if (isMember && memberId !== user.member_id) return forbidden();
+    if (method === "GET") {
+      return json(await all<any>("SELECT * FROM progress WHERE member_id = ? ORDER BY date DESC, id DESC", [memberId]));
+    }
+    if (method === "POST") {
+      if (!caps.manage_members && !caps.manage_coaching) return forbidden();
+      const b = await body(req);
+      const num = (v: any) => (v === "" || v === null || v === undefined ? null : Number(v));
+      const vals = {
+        weight: num(b.weight),
+        body_fat: num(b.body_fat),
+        chest: num(b.chest),
+        waist: num(b.waist),
+        arms: num(b.arms),
+      };
+      for (const v of Object.values(vals)) {
+        if (v !== null && (!(v >= 0) || !Number.isFinite(v))) return err("Measurements must be numbers of 0 or more.");
+      }
+      if (Object.values(vals).every((v) => v === null) && !String(b.notes || "").trim()) {
+        return err("Add at least one measurement or a note.");
+      }
+      const res = await run(
+        "INSERT INTO progress (member_id, date, weight, body_fat, chest, waist, arms, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+          memberId,
+          isDate(b.date) ? b.date : todayStr(),
+          vals.weight,
+          vals.body_fat,
+          vals.chest,
+          vals.waist,
+          vals.arms,
+          String(b.notes || "").trim(),
+        ],
+      );
+      await audit(user, "progress", `Added progress entry for ${member.name}`);
+      return json({ id: res.id }, 201);
+    }
+  }
+  const progDel = path.match(/^\/progress\/(\d+)$/);
+  if (progDel && method === "DELETE") {
+    if (!caps.manage_members && !caps.manage_coaching) return forbidden();
+    const row = await one<any>("SELECT p.*, m.name AS member_name FROM progress p JOIN members m ON m.id = p.member_id WHERE p.id = ?", [
+      Number(progDel[1]),
+    ]);
+    if (!row) return notFound();
+    await run("DELETE FROM progress WHERE id = ?", [row.id]);
+    await audit(user, "progress", `Deleted progress entry of ${row.member_name}`);
+    return json({ ok: true });
+  }
+
   /* ============================ INSIGHTS ============================== */
   if (method === "GET" && path === "/insights") {
     if (!caps.view_insights) return forbidden();
@@ -1164,7 +1341,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json(await getGymInfo());
   }
   if (method === "GET" && path === "/audit") {
-    if (!caps.manage_settings) return forbidden();
+    if (!caps.view_audit) return forbidden();
     return json(await all<any>("SELECT * FROM audit_log ORDER BY id DESC LIMIT 40"));
   }
 

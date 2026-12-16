@@ -5,17 +5,18 @@ Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on
 
 ## Features
 
-- **Login with roles:** owner, reception, trainer, member. Each role sees only its own pages and actions.
+- **Login with roles:** owner, reception, trainer, member, store manager, auditor (read-only). Each role sees only its own pages and actions.
+- **Account page:** every user can see their profile and change their own password.
 - **Dashboard:** active members, monthly revenue, today's check-ins, expiring memberships, 6-month revenue chart, recent payments, announcements, low-stock warning.
-- **Members:** add, edit, delete, search, filter, renew. Auto expiry date from the plan. QR pass per member.
+- **Members:** add, edit, delete, search, filter, renew. Auto expiry date from the plan. QR pass per member. Body progress tracking (weight, body fat, chest, waist, arms, notes) with history per member.
 - **Plans:** membership plans with price, duration, monthly rate and member count.
-- **Payments:** ledger, manual payments, auto invoice numbers, printable receipts.
+- **Payments:** ledger, manual payments, auto invoice numbers, printable receipts. Expenses register (rent, salary, electricity, repairs and more).
 - **Attendance:** manual check-in and check-out, QR pass check-in, live "inside now" count. Expired or frozen members are blocked.
-- **Training:** trainers, weekly classes with capacity and bookings, personal training sessions.
+- **Training:** trainers, weekly classes with capacity and bookings, personal training sessions. Equipment register with quantity and condition (good, needs service, broken).
 - **Coaching:** workout plans and diet plans per member. Built-in generator by goal (fat loss, muscle gain, strength, endurance, general fitness).
 - **Store:** products, stock, low-stock warning, sales (member or walk-in), stock auto-reduces.
-- **Insights (owner):** 12-month revenue, 7-day check-ins, active members by plan, payment methods, top members by revenue.
-- **Settings (owner):** gym profile, staff accounts, announcements, change password, audit log.
+- **Insights (owner, auditor):** 12-month revenue, 7-day check-ins, active members by plan, payment methods, top members by revenue, monthly net profit (revenue minus expenses), most-visits leaderboard, top referrers, audit log.
+- **Settings (owner):** gym profile, staff accounts (all roles), announcements, change password, audit log.
 - **Member login:** members see only their own dashboard, QR pass, payments, attendance and plans.
 
 ## Local development
@@ -89,7 +90,7 @@ lib/
 public/
   app.js                  single-page front-end
   styles.css              black and red theme
-  favicon.svg
+  favicon.png
 data/                     local SQLite DB (gitignored)
 ```
 

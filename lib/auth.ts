@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { one } from "./db";
 
-export type Role = "owner" | "reception" | "trainer" | "member";
+export type Role = "owner" | "reception" | "trainer" | "member" | "store" | "auditor";
 
 export interface SessionUser {
   id: number;
@@ -76,6 +76,8 @@ export function capabilities(role: Role) {
   const owner = role === "owner";
   const reception = role === "reception";
   const trainer = role === "trainer";
+  const store = role === "store";
+  const auditor = role === "auditor";
   return {
     manage_members: owner || reception,
     manage_plans: owner,
@@ -83,8 +85,9 @@ export function capabilities(role: Role) {
     manage_attendance: owner || reception,
     manage_training: owner || reception || trainer,
     manage_coaching: owner || reception || trainer,
-    manage_store: owner || reception,
-    view_insights: owner,
+    manage_store: owner || reception || store,
+    view_insights: owner || auditor,
     manage_settings: owner,
+    view_audit: owner || auditor,
   };
 }

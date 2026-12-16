@@ -33,13 +33,15 @@
     printer: svg('<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>'),
     eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'),
     wallet: svg('<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>'),
+    user: svg('<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>'),
+    activity: svg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'),
   };
 
   /* ------------------------------ helpers ----------------------------- */
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-  const state = { me: null, caps: {}, gym: {}, members: [], payments: [], plansPage: [], wk: [], dt: [] };
+  const state = { me: null, caps: {}, gym: {}, members: [], payments: [], plansPage: [], wk: [], dt: [], expenses: [] };
 
   const moneyFmt = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
   const fmtMoney = (n) => moneyFmt.format(Number(n) || 0);
@@ -301,16 +303,17 @@
 
   /* ------------------------------ shell ------------------------------- */
   const NAV = [
-    { id: "dashboard", label: "Dashboard", icon: ic.grid, roles: ["owner", "reception", "trainer", "member"] },
-    { id: "members", label: "Members", memberLabel: "My Profile", icon: ic.users, roles: ["owner", "reception", "trainer", "member"] },
-    { id: "plans", label: "Plans", icon: ic.tag, roles: ["owner", "reception"] },
-    { id: "payments", label: "Payments", icon: ic.card, roles: ["owner", "reception", "member"] },
+    { id: "dashboard", label: "Dashboard", icon: ic.grid, roles: ["owner", "reception", "trainer", "member", "auditor"] },
+    { id: "members", label: "Members", memberLabel: "My Profile", icon: ic.users, roles: ["owner", "reception", "trainer", "member", "auditor"] },
+    { id: "plans", label: "Plans", icon: ic.tag, roles: ["owner", "reception", "auditor"] },
+    { id: "payments", label: "Payments", icon: ic.card, roles: ["owner", "reception", "member", "auditor"] },
     { id: "attendance", label: "Attendance", icon: ic.calendarCheck, roles: ["owner", "reception", "trainer", "member"] },
     { id: "training", label: "Training", icon: ic.dumbbell, roles: ["owner", "reception", "trainer"] },
     { id: "coaching", label: "Coaching", memberLabel: "My Plans", icon: ic.clipboard, roles: ["owner", "reception", "trainer", "member"] },
-    { id: "store", label: "Store", icon: ic.cart, roles: ["owner", "reception"] },
-    { id: "insights", label: "Insights", icon: ic.chart, roles: ["owner"] },
+    { id: "store", label: "Store", icon: ic.cart, roles: ["owner", "reception", "store"] },
+    { id: "insights", label: "Insights", icon: ic.chart, roles: ["owner", "auditor"] },
     { id: "settings", label: "Settings", icon: ic.settings, roles: ["owner"] },
+    { id: "account", label: "Account", icon: ic.user, roles: ["owner", "reception", "trainer", "member", "store", "auditor"] },
   ];
 
   const isMember = () => state.me && state.me.role === "member";
@@ -378,13 +381,14 @@
     store: renderStore,
     insights: renderInsights,
     settings: renderSettings,
+    account: renderAccount,
   };
 
   function currentRoute() {
     const h = (location.hash || "#/dashboard").replace(/^#\/?/, "").split("?")[0];
     const allowed = allowedNav().map((n) => n.id);
     if (allowed.includes(h)) return h;
-    return "dashboard";
+    return allowed[0] || "dashboard";
   }
 
   async function render() {
@@ -703,6 +707,7 @@
     if (addBtn) addBtn.addEventListener("click", () => openMemberModal());
     $("#members-table").addEventListener("click", (e) => {
       const pass = e.target.closest("[data-pass]");
+      const progress = e.target.closest("[data-progress]");
       const renew = e.target.closest("[data-renew]");
       const edit = e.target.closest("[data-edit]");
       const del = e.target.closest("[data-del]");
@@ -710,6 +715,9 @@
       if (pass) {
         const m = find(pass.dataset.pass);
         if (m) openPassModal(m);
+      } else if (progress) {
+        const m = find(progress.dataset.progress);
+        if (m) openProgressModal(m);
       } else if (renew) {
         const m = find(renew.dataset.renew);
         if (m) openRenewModal(m);
@@ -751,6 +759,7 @@
         .map((m) => {
           const actions = [
             `<button class="icon-btn" data-pass="${m.id}" title="QR pass" aria-label="QR pass">${ic.qr}</button>`,
+            `<button class="icon-btn" data-progress="${m.id}" title="Body progress" aria-label="Body progress">${ic.activity}</button>`,
             state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm" data-renew="${m.id}">Renew</button>` : "",
             state.caps.manage_members
               ? `<button class="icon-btn" data-edit="${m.id}" title="Edit member" aria-label="Edit member">${ic.edit}</button><button class="icon-btn danger" data-del="${m.id}" title="Delete member" aria-label="Delete member">${ic.trash}</button>`
@@ -786,6 +795,94 @@
     } catch (e) {
       toast(e.message, "err");
     }
+  }
+
+  async function openProgressModal(member) {
+    let rows;
+    try {
+      rows = await api(`/members/${member.id}/progress`);
+    } catch (e) {
+      return toast(e.message, "err");
+    }
+    const canEdit = !!state.caps.manage_members || !!state.caps.manage_coaching;
+    const list = rows.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Date</th><th>Weight</th><th>Body fat</th><th>Chest</th><th>Waist</th><th>Arms</th><th>Notes</th>${canEdit ? "<th></th>" : ""}</tr></thead>
+          <tbody>${rows
+            .map(
+              (r) => `<tr>
+                <td class="nowrap">${fmtDate(r.date)}</td>
+                <td>${r.weight != null ? esc(r.weight) + " kg" : "—"}</td>
+                <td>${r.body_fat != null ? esc(r.body_fat) + "%" : "—"}</td>
+                <td>${r.chest != null ? esc(r.chest) + " cm" : "—"}</td>
+                <td>${r.waist != null ? esc(r.waist) + " cm" : "—"}</td>
+                <td>${r.arms != null ? esc(r.arms) + " cm" : "—"}</td>
+                <td><span class="muted">${esc(r.notes || "—")}</span></td>
+                ${canEdit ? `<td class="ta-right"><button class="icon-btn danger" data-progress-del="${r.id}" title="Delete entry" aria-label="Delete entry">${ic.trash}</button></td>` : ""}
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini">No measurements yet.</div>`;
+    const formHtml = canEdit
+      ? `<div class="card-head" style="margin-top:18px;margin-bottom:10px"><h3 class="card-title">Add Measurement</h3></div>
+        <form id="progress-form" class="form">
+          <div class="form-row">
+            <label class="field"><span>Date *</span><input class="input" type="date" name="date" required value="${todayISO()}" /></label>
+            <label class="field"><span>Weight (kg)</span><input class="input" type="number" name="weight" step="0.1" min="0" placeholder="e.g. 72.5" /></label>
+          </div>
+          <div class="form-row cols-4">
+            <label class="field"><span>Body fat (%)</span><input class="input" type="number" name="body_fat" step="0.1" min="0" /></label>
+            <label class="field"><span>Chest (cm)</span><input class="input" type="number" name="chest" step="0.1" min="0" /></label>
+            <label class="field"><span>Waist (cm)</span><input class="input" type="number" name="waist" step="0.1" min="0" /></label>
+            <label class="field"><span>Arms (cm)</span><input class="input" type="number" name="arms" step="0.1" min="0" /></label>
+          </div>
+          <label class="field"><span>Notes</span><input class="input" name="notes" placeholder="Optional" /></label>
+          <div class="modal-actions"><button type="submit" class="btn btn-primary">${ic.plus} Add Measurement</button></div>
+        </form>`
+      : "";
+    const modal = openModal({
+      title: "Body Progress",
+      subtitle: `${member.name} · measurements history`,
+      body: `<div class="progress-list">${list}</div>${formHtml}`,
+    });
+    const formEl = $("#progress-form", modal);
+    if (formEl) {
+      formEl.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(formEl);
+        try {
+          await api(`/members/${member.id}/progress`, {
+            method: "POST",
+            body: {
+              date: String(fd.get("date") || ""),
+              weight: fd.get("weight") ? Number(fd.get("weight")) : null,
+              body_fat: fd.get("body_fat") ? Number(fd.get("body_fat")) : null,
+              chest: fd.get("chest") ? Number(fd.get("chest")) : null,
+              waist: fd.get("waist") ? Number(fd.get("waist")) : null,
+              arms: fd.get("arms") ? Number(fd.get("arms")) : null,
+              notes: String(fd.get("notes") || "").trim(),
+            },
+          });
+          toast("Measurement saved.");
+          await openProgressModal(member);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    }
+    const listEl = $(".progress-list", modal);
+    listEl.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-progress-del]");
+      if (!btn) return;
+      try {
+        await api(`/progress/${btn.dataset.progressDel}`, { method: "DELETE" });
+        toast("Entry deleted.");
+        await openProgressModal(member);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
   }
 
   async function openMemberModal(member = null) {
@@ -975,26 +1072,42 @@
   /* ============================== PAYMENTS ============================= */
   async function renderPayments() {
     const canAdd = !!state.caps.manage_payments;
+    const showExpenses = !isMember();
     setTopbar("Payments", longDate(), canAdd ? `<button class="btn btn-primary" id="add-payment">${ic.plus} Record Payment</button>` : "");
     $("#page").innerHTML = `
       <section class="card">
         ${
           isMember()
-            ? ""
+            ? `<div class="card-head"><h3 class="card-title">My Payments</h3><div class="toolbar-info" id="payment-totals"></div></div>`
             : `<div class="toolbar">
                 <div class="search">${ic.search}<input id="payment-search" class="input" placeholder="Search invoice, member or note..." /></div>
                 <div class="toolbar-info" id="payment-totals"></div>
               </div>`
         }
-        ${isMember() ? `<div class="card-head"><h3 class="card-title">My Payments</h3><div class="toolbar-info" id="payment-totals"></div></div>` : ""}
         <div id="payments-table"></div>
-      </section>`;
+      </section>
+      ${
+        showExpenses
+          ? `<section class="card" id="expenses-card">
+              <div class="card-head">
+                <h3 class="card-title">Expenses</h3>
+                <div class="row-actions"><span class="toolbar-info" id="expense-totals"></span>${canAdd ? `<button class="btn btn-primary btn-sm" id="add-expense">${ic.plus} Add Expense</button>` : ""}</div>
+              </div>
+              <div id="expenses-table"></div>
+            </section>`
+          : ""
+      }`;
 
     const refresh = async () => {
       const searchEl = $("#payment-search");
       const q = searchEl ? searchEl.value.trim() : "";
       state.payments = await api("/payments" + (q ? "?search=" + encodeURIComponent(q) : ""));
       renderPaymentsTable(state.payments);
+    };
+    const refreshExpenses = async () => {
+      if (!showExpenses) return;
+      const rows = await api("/expenses");
+      renderExpensesTable(rows);
     };
 
     const searchEl = $("#payment-search");
@@ -1013,7 +1126,103 @@
       const p = state.payments.find((x) => x.id === Number(btn.dataset.receipt));
       if (p) openReceiptModal(p);
     });
-    await refresh();
+    if (showExpenses) {
+      const addExp = $("#add-expense");
+      if (addExp) addExp.addEventListener("click", () => openExpenseModal());
+      $("#expenses-table").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-del-expense]");
+        if (!btn) return;
+        const row = state.expenses.find((x) => x.id === Number(btn.dataset.delExpense));
+        if (!row) return;
+        confirmModal({
+          title: "Delete Expense",
+          message: `Delete expense <strong>${esc(row.title)}</strong> of ${fmtMoney(row.amount)}?`,
+          confirmLabel: "Delete Expense",
+          onConfirm: async () => {
+            await api(`/expenses/${row.id}`, { method: "DELETE" });
+            closeModal();
+            toast("Expense deleted.");
+            await render();
+          },
+        });
+      });
+    }
+    await Promise.all([refresh(), refreshExpenses()]);
+  }
+
+  function renderExpensesTable(rows) {
+    state.expenses = rows;
+    const totals = $("#expense-totals");
+    const table = $("#expenses-table");
+    if (!totals || !table) return;
+    const total = rows.reduce((s, r) => s + Number(r.amount || 0), 0);
+    totals.innerHTML = `<strong>${fmtMoney(total)}</strong> spent · ${rows.length} record${rows.length === 1 ? "" : "s"} &nbsp;`;
+    if (!rows.length) {
+      table.innerHTML = `<div class="empty-state">${ic.wallet}<h3>No expenses yet</h3><p>Add rent, salary, electricity and repair costs to see your net profit in Insights.</p></div>`;
+      return;
+    }
+    const canDel = !!state.caps.manage_payments;
+    table.innerHTML = `<div class="table-wrap"><table class="table">
+      <thead><tr><th>Date</th><th>Expense</th><th>Category</th><th>Method</th><th>Note</th><th class="ta-right">Amount</th>${canDel ? "<th></th>" : ""}</tr></thead>
+      <tbody>${rows
+        .map(
+          (x) => `<tr>
+            <td class="nowrap">${fmtDate(x.date)}</td>
+            <td><div class="cell-name">${esc(x.title)}</div></td>
+            <td>${esc(x.category || "—")}</td>
+            <td><span class="chip">${esc(x.method)}</span></td>
+            <td><span class="muted">${esc(x.note || "—")}</span></td>
+            <td class="ta-right amount-cell neg">−${fmtMoney(x.amount)}</td>
+            ${canDel ? `<td class="ta-right"><button class="icon-btn danger" data-del-expense="${x.id}" title="Delete expense" aria-label="Delete expense">${ic.trash}</button></td>` : ""}
+          </tr>`,
+        )
+        .join("")}</tbody>
+    </table></div>`;
+  }
+
+  function openExpenseModal() {
+    const cats = ["Rent", "Salary", "Electricity", "Maintenance", "Equipment", "Marketing", "Supplies", "Other"];
+    const modal = openModal({
+      title: "Add Expense",
+      subtitle: "Money paid out of the gym",
+      body: `<form id="expense-form" class="form">
+        <label class="field"><span>Expense title *</span><input class="input" name="title" required placeholder="e.g. Electricity bill" /></label>
+        <div class="form-row">
+          <label class="field"><span>Category</span><select class="input select" name="category">${cats.map((c) => `<option>${c}</option>`).join("")}</select></label>
+          <label class="field"><span>Amount (₹) *</span><input class="input" type="number" name="amount" min="1" step="1" required placeholder="e.g. 4200" /></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Paid by *</span><select class="input select" name="method">${["Cash", "UPI", "Card", "Bank"].map((m) => `<option>${m}</option>`).join("")}</select></label>
+          <label class="field"><span>Date *</span><input class="input" type="date" name="date" required value="${todayISO()}" /></label>
+        </div>
+        <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional" /></label>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save Expense</button></div>
+      </form>`,
+    });
+    const form = $("#expense-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api("/expenses", {
+          method: "POST",
+          body: {
+            title: String(fd.get("title") || "").trim(),
+            category: String(fd.get("category") || ""),
+            amount: Number(fd.get("amount")),
+            method: String(fd.get("method") || "Cash"),
+            date: String(fd.get("date") || ""),
+            note: String(fd.get("note") || "").trim(),
+          },
+        });
+        closeModal();
+        toast("Expense added.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
   }
 
   function renderPaymentsTable(rows) {
@@ -1272,12 +1481,13 @@
   async function renderTraining() {
     setTopbar("Training", longDate(), "");
     const canManage = !!state.caps.manage_training;
-    const [trainers, classes, bookingsData, pt, members] = await Promise.all([
+    const [trainers, classes, bookingsData, pt, members, equipment] = await Promise.all([
       api("/trainers"),
       api("/classes"),
       api("/bookings"),
       api("/pt"),
       api("/members"),
+      api("/equipment"),
     ]);
 
     const trainersTable = trainers.length
@@ -1346,6 +1556,24 @@
         </table></div>`
       : `<div class="empty-mini">No personal training sessions yet.</div>`;
 
+    const equipmentTable = equipment.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Equipment</th><th>Qty</th><th>Condition</th><th>Purchased</th><th>Notes</th>${canManage ? `<th class="ta-right">Actions</th>` : ""}</tr></thead>
+          <tbody>${equipment
+            .map(
+              (eq) => `<tr>
+                <td><div class="cell-name">${esc(eq.name)}</div></td>
+                <td>${eq.qty}</td>
+                <td>${pill(eq.condition === "good" ? "active" : eq.condition === "needs_service" ? "expiring" : "expired", eq.condition === "good" ? "Good" : eq.condition === "needs_service" ? "Needs service" : "Broken")}</td>
+                <td class="nowrap">${eq.purchased_on ? fmtDate(eq.purchased_on) : "—"}</td>
+                <td><span class="muted">${esc(eq.notes || "—")}</span></td>
+                ${canManage ? `<td class="ta-right"><div class="row-actions"><button class="icon-btn" data-edit-eq="${eq.id}" title="Edit equipment" aria-label="Edit equipment">${ic.edit}</button><button class="icon-btn danger" data-del-eq="${eq.id}" title="Delete equipment" aria-label="Delete equipment">${ic.trash}</button></div></td>` : ""}
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini">No equipment added yet.</div>`;
+
     $("#page").innerHTML = `
       <section class="card">
         <div class="card-head"><h3 class="card-title">Trainers</h3>${canManage ? `<button class="btn btn-primary btn-sm" id="add-trainer">${ic.plus} Add Trainer</button>` : ""}</div>
@@ -1364,6 +1592,10 @@
       <section class="card">
         <div class="card-head"><h3 class="card-title">Personal Training Sessions</h3>${canManage ? `<button class="btn btn-primary btn-sm" id="add-pt">${ic.plus} Schedule PT</button>` : ""}</div>
         ${ptTable}
+      </section>
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">Equipment</h3>${canManage ? `<button class="btn btn-primary btn-sm" id="add-equipment">${ic.plus} Add Equipment</button>` : ""}</div>
+        ${equipmentTable}
       </section>`;
 
     const memberOptions = members.map((m) => ({ value: m.id, label: `${m.name} — ${m.phone}` }));
@@ -1376,6 +1608,8 @@
     if (addClass) addClass.addEventListener("click", () => openClassModal());
     const addPt = $("#add-pt");
     if (addPt) addPt.addEventListener("click", () => openPtModal());
+    const addEq = $("#add-equipment");
+    if (addEq) addEq.addEventListener("click", () => openEquipmentModal());
 
     const pageEl = $("#page");
     pageEl.querySelectorAll("section").forEach((section) => {
@@ -1389,6 +1623,8 @@
         const cancelB = t.closest("[data-cancel-booking]");
         const ptDone = t.closest("[data-pt-done]");
         const ptCancel = t.closest("[data-pt-cancel]");
+        const editEq = t.closest("[data-edit-eq]");
+        const delEq = t.closest("[data-del-eq]");
         try {
           if (editTr) {
             const row = trainers.find((x) => x.id === Number(editTr.dataset.editTrainer));
@@ -1409,6 +1645,12 @@
             await api(`/bookings/${cancelB.dataset.cancelBooking}`, { method: "DELETE" });
             toast("Booking cancelled.");
             await render();
+          } else if (editEq) {
+            const row = equipment.find((x) => x.id === Number(editEq.dataset.editEq));
+            if (row) openEquipmentModal(row);
+          } else if (delEq) {
+            const row = equipment.find((x) => x.id === Number(delEq.dataset.delEq));
+            if (row) confirmModal({ title: "Delete Equipment", message: `Delete <strong>${esc(row.name)}</strong>?`, confirmLabel: "Delete Equipment", onConfirm: async () => { await api(`/equipment/${row.id}`, { method: "DELETE" }); closeModal(); toast("Equipment deleted."); await render(); } });
           } else if (ptDone) {
             await api(`/pt/${ptDone.dataset.ptDone}`, { method: "PUT", body: { status: "done" } });
             toast("Session marked done.");
@@ -1575,6 +1817,53 @@
           });
           closeModal();
           toast("PT session scheduled.");
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    }
+
+    function openEquipmentModal(eq = null) {
+      const isEdit = !!eq;
+      const conds = [
+        { value: "good", label: "Good" },
+        { value: "needs_service", label: "Needs service" },
+        { value: "broken", label: "Broken" },
+      ];
+      const modal = openModal({
+        title: isEdit ? "Edit Equipment" : "Add Equipment",
+        subtitle: "Gym equipment register",
+        body: `<form id="equipment-form" class="form">
+          <label class="field"><span>Equipment name *</span><input class="input" name="name" required value="${esc(eq?.name || "")}" placeholder="e.g. Treadmill" /></label>
+          <div class="form-row">
+            <label class="field"><span>Quantity *</span><input class="input" type="number" name="qty" min="1" step="1" required value="${eq?.qty ?? 1}" /></label>
+            <label class="field"><span>Condition *</span><select class="input select" name="condition">${options(conds, eq?.condition || "good")}</select></label>
+          </div>
+          <div class="form-row">
+            <label class="field"><span>Purchased on</span><input class="input" type="date" name="purchased_on" value="${esc(eq?.purchased_on || "")}" /></label>
+            <label class="field"><span>Notes</span><input class="input" name="notes" value="${esc(eq?.notes || "")}" placeholder="Optional" /></label>
+          </div>
+          <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Add Equipment"}</button></div>
+        </form>`,
+      });
+      const form = $("#equipment-form", modal);
+      $("[data-cancel]", form).addEventListener("click", closeModal);
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        const payload = {
+          name: String(fd.get("name") || "").trim(),
+          qty: Number(fd.get("qty")),
+          condition: String(fd.get("condition") || "good"),
+          purchased_on: String(fd.get("purchased_on") || ""),
+          notes: String(fd.get("notes") || "").trim(),
+        };
+        try {
+          if (isEdit) await api(`/equipment/${eq.id}`, { method: "PUT", body: payload });
+          else await api("/equipment", { method: "POST", body: payload });
+          closeModal();
+          toast(isEdit ? "Equipment updated." : "Equipment added.");
           await render();
         } catch (err) {
           toast(err.message, "err");
@@ -1925,7 +2214,7 @@
   /* =============================== INSIGHTS =========================== */
   async function renderInsights() {
     setTopbar("Insights", longDate(), "");
-    const d = await api("/insights");
+    const [d, auditRows] = await Promise.all([api("/insights"), state.caps.view_audit ? api("/audit") : Promise.resolve([])]);
     const maxPlan = Math.max(1, ...d.planSplit.map((p) => Number(p.n) || 0));
     const planRows = d.planSplit.length
       ? d.planSplit
@@ -1955,12 +2244,67 @@
       ? d.methods.map((m) => `<span class="chip">${esc(m.method)} · ${fmtMoney(m.total)}</span>`).join(" ")
       : `<span class="muted">No payments yet.</span>`;
 
+    const boardRows = (d.leaderboard || []).length
+      ? d.leaderboard
+          .map(
+            (m, i) => `<tr>
+              <td><span class="rank">#${i + 1}</span></td>
+              <td><div class="member-cell">${avatar(m.name)}<span class="cell-name">${esc(m.name)}</span></div></td>
+              <td class="ta-right"><strong>${m.visits}</strong> visit${Number(m.visits) === 1 ? "" : "s"}</td>
+              <td class="nowrap muted">${m.last_visit ? fmtDate(m.last_visit) : "—"}</td>
+            </tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="4"><div class="empty-mini">No check-ins this month yet.</div></td></tr>`;
+
+    const referralRows = (d.referrals || []).length
+      ? d.referrals
+          .map(
+            (r, i) => `<tr>
+              <td><span class="rank">#${i + 1}</span></td>
+              <td><span class="cell-name">${esc(r.referred_by)}</span></td>
+              <td class="ta-right"><strong>${r.n}</strong> referral${Number(r.n) === 1 ? "" : "s"}</td>
+            </tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="3"><div class="empty-mini">No referrals recorded yet. Fill “Referred by” when you add a member.</div></td></tr>`;
+
+    const auditHtml = state.caps.view_audit
+      ? `<section class="card">
+          <div class="card-head"><h3 class="card-title">Audit Log</h3><span class="chip">Last ${auditRows.length} actions</span></div>
+          ${
+            auditRows.length
+              ? `<div class="table-wrap"><table class="table">
+                  <thead><tr><th>Time (UTC)</th><th>User</th><th>Role</th><th>Action</th><th>Detail</th></tr></thead>
+                  <tbody>${auditRows
+                    .map(
+                      (a) => `<tr>
+                        <td class="nowrap muted">${esc(String(a.created_at || "").replace("T", " ").slice(0, 16))}</td>
+                        <td><span class="cell-name">${esc(a.user_name || "—")}</span></td>
+                        <td><span class="chip">${esc(a.role || "—")}</span></td>
+                        <td>${esc(a.action || "—")}</td>
+                        <td><span class="muted">${esc(a.detail || "—")}</span></td>
+                      </tr>`,
+                    )
+                    .join("")}</tbody>
+                </table></div>`
+              : `<div class="empty-mini">No activity yet.</div>`
+          }
+        </section>`
+      : "";
+
     $("#page").innerHTML = `
       <section class="stats-grid">
         ${statCard("Total Revenue", fmtMoney(d.totals.revenueTotal), ic.money, `${d.totals.paymentsCount} payment${d.totals.paymentsCount === 1 ? "" : "s"} all time`)}
         ${statCard("Members", d.totals.membersTotal, ic.users, `${d.totals.bookingsToday} class booking${d.totals.bookingsToday === 1 ? "" : "s"} today`)}
         ${statCard("Check-Ins This Month", d.totals.attendanceThisMonth, ic.clock, "All members")}
         ${statCard("Active Trainers", d.totals.trainersCount, ic.dumbbell, "Coaching staff")}
+      </section>
+
+      <section class="stats-grid">
+        ${statCard("Revenue This Month", fmtMoney(d.totals.revenueThisMonth), ic.card, "Payments received")}
+        ${statCard("Expenses This Month", fmtMoney(d.totals.expensesThisMonth), ic.wallet, `${fmtMoney(d.totals.expensesTotal)} all time`)}
+        ${statCard("Net This Month", fmtMoney(d.totals.netThisMonth), ic.chart, "Revenue minus expenses")}
       </section>
 
       <section class="card">
@@ -1981,13 +2325,32 @@
         </div>
       </section>
 
+      <section class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3 class="card-title">Leaderboard — Most Visits This Month</h3></div>
+          <div class="table-wrap"><table class="table">
+            <thead><tr><th></th><th>Member</th><th class="ta-right">Visits</th><th>Last Visit</th></tr></thead>
+            <tbody>${boardRows}</tbody>
+          </table></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3 class="card-title">Top Referrers</h3></div>
+          <div class="table-wrap"><table class="table">
+            <thead><tr><th></th><th>Referred By</th><th class="ta-right">Joined</th></tr></thead>
+            <tbody>${referralRows}</tbody>
+          </table></div>
+        </div>
+      </section>
+
       <section class="card">
         <div class="card-head"><h3 class="card-title">Top Members by Revenue</h3></div>
         <div class="table-wrap"><table class="table">
           <thead><tr><th></th><th>Member</th><th>Payments</th><th class="ta-right">Total Paid</th></tr></thead>
           <tbody>${topRows}</tbody>
         </table></div>
-      </section>`;
+      </section>
+
+      ${auditHtml}`;
   }
 
   /* =============================== SETTINGS =========================== */
@@ -2180,6 +2543,8 @@
         { value: "reception", label: "Reception" },
         { value: "trainer", label: "Trainer" },
         { value: "member", label: "Member" },
+        { value: "store", label: "Store Manager" },
+        { value: "auditor", label: "Auditor (read-only)" },
       ];
       const memberOpts = members.map((m) => ({ value: m.id, label: `${m.name} — ${m.phone}` }));
       const modal = openModal({
@@ -2282,6 +2647,49 @@
     });
   }
 
+  /* =============================== ACCOUNT ============================ */
+  async function renderAccount() {
+    const me = state.me || {};
+    const roleLabels = { owner: "Owner", reception: "Reception", trainer: "Trainer", member: "Member", store: "Store Manager", auditor: "Auditor (read-only)" };
+    setTopbar("Account", longDate(), `<button class="btn btn-ghost" data-logout>${ic.logout} Sign Out</button>`);
+    $("#page").innerHTML = `
+      <section class="grid-2">
+        <div class="card">
+          <div class="card-head"><h3 class="card-title">My Profile</h3></div>
+          <div class="profile-row">${avatar(me.name || "User")}<div><div class="rw-name">${esc(me.name || "—")}</div><div class="rw-sub">@${esc(me.username || "—")} · ${esc(roleLabels[me.role] || me.role || "")}</div></div></div>
+          <p class="muted" style="margin-top:12px">Signed in to ${esc(state.gym.gym_name || "All Body Fitness")}. Use the form to change your password.</p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3 class="card-title">Change Password</h3></div>
+          <form id="account-form" class="form">
+            <label class="field"><span>Current password *</span><input class="input" type="password" name="current" required autocomplete="current-password" /></label>
+            <div class="form-row">
+              <label class="field"><span>New password *</span><input class="input" type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="At least 6 characters" /></label>
+              <label class="field"><span>Confirm new password *</span><input class="input" type="password" name="confirm" required minlength="6" autocomplete="new-password" /></label>
+            </div>
+            <div class="modal-actions"><button type="submit" class="btn btn-primary">Update Password</button></div>
+          </form>
+        </div>
+      </section>`;
+    const form = $("#account-form");
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const password = String(fd.get("password") || "");
+      if (password !== String(fd.get("confirm") || "")) return toast("New passwords do not match.", "err");
+      try {
+        await api("/auth/change-password", {
+          method: "POST",
+          body: { current: String(fd.get("current") || ""), next: password },
+        });
+        form.reset();
+        toast("Password updated.");
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
   /* ------------------------------- boot ------------------------------- */
   document.addEventListener("click", (e) => {
     const lo = e.target.closest("[data-logout]");
@@ -2302,7 +2710,9 @@
         state.me = data.user;
         state.caps = data.caps || {};
         state.gym = data.gym || {};
-        if (!location.hash || location.hash === "#/") history.replaceState(null, "", "#/dashboard");
+        const allowedIds = allowedNav().map((n) => n.id);
+        const curId = (location.hash || "").replace(/^#\/?/, "");
+        if (!allowedIds.includes(curId)) history.replaceState(null, "", "#/" + (allowedIds[0] || "dashboard"));
         mountShell();
         await render();
         return;
