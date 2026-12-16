@@ -391,6 +391,13 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json({ gym_name: g.gym_name, tagline: g.tagline });
   }
   if (method === "GET" && path === "/health") return json({ ok: true });
+  if (method === "GET" && path === "/test/email") {
+    const to = (url.searchParams.get("to") || "").trim();
+    const { buildReceiptPdf } = await import("./receipt");
+    const buf = await buildReceiptPdf({ gym: await getGymInfo(), title: "Test Receipt", invoice: "TEST-1", date: "2026-12-16", rows: [["Member","Test"]], total: "Rs. 100", note: "test" });
+    const r = await sendMail({ to, subject: "Test email with PDF", text: "test", html: emailHtml(await getGymInfo(), "Test", rowsHtml([["Member","Test"]])), attachments: [{ filename: "test.pdf", content: buf, contentType: "application/pdf" }] });
+    return json(r);
+  }
 
   if (method === "POST" && path === "/auth/login") {
     const b = await body(req);
