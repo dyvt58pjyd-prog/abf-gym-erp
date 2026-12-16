@@ -431,35 +431,48 @@
           <div class="auth-hello">Welcome back</div>
           <div class="auth-sub">${esc(info.tagline || "Staff & member portal")} · Sign in to continue</div>
           <div class="auth-error" id="login-error" ${message ? 'style="display:block"' : ""}>${esc(message)}</div>
-          <div class="auth-tabs" role="tablist">
-            <button type="button" class="auth-tab on" data-tab="password" id="tab-password">Password</button>
-            <button type="button" class="auth-tab" data-tab="otp" id="tab-otp">Email code</button>
-          </div>
-          <form id="login-form" class="form auth-form auth-panel" data-panel="password">
+          <form id="login-form" class="form auth-form" ${''}>
             <label class="field auth-field"><span>Username</span>
-              <div class="auth-input-wrap">${ic.user}<input class="input" name="username" required autocomplete="username" placeholder="e.g. owner" /></div>
+              <div class="auth-input-wrap">${ic.user}<input class="input" name="username" id="login-username" required autocomplete="username" placeholder="e.g. owner" /></div>
             </label>
             <label class="field auth-field"><span>Password</span>
               <div class="auth-input-wrap">${ic.lock}<input class="input" type="password" name="password" id="login-password" required autocomplete="current-password" placeholder="Your password" /><button type="button" class="auth-eye" id="toggle-pw" aria-label="Show password" title="Show password">${ic.eye}</button></div>
             </label>
             <button type="submit" class="btn btn-primary btn-block auth-submit" id="login-btn"><span class="auth-btn-label">Sign In</span></button>
+            <div class="auth-forgot"><button type="button" class="link-btn" id="forgot-link">Forgot password?</button></div>
           </form>
-          <div id="otp-panel" class="auth-panel" data-panel="otp" style="display:none">
+
+          <!-- 2FA step (shown after password when account has email) -->
+          <div id="twofa-panel" style="display:none">
+            <div class="otp-status" id="twofa-status"></div>
+            <div class="otp-boxes" id="twofa-boxes">
+              ${Array.from({ length: 6 }, (_, i) => `<input class="otp-box" type="text" inputmode="numeric" maxlength="1" data-idx="${i}" autocomplete="one-time-code" />`).join("")}
+            </div>
+            <button type="button" class="btn btn-primary btn-block auth-submit" id="twofa-verify"><span class="auth-btn-label">Verify &amp; Sign In</span></button>
+            <div class="otp-resend">
+              <span id="twofa-timer"></span>
+              <button type="button" class="link-btn" id="twofa-resend" disabled>Resend code</button>
+            </div>
+            <button type="button" class="link-btn" id="twofa-back" style="margin-top:10px">Back to sign in</button>
+          </div>
+
+          <!-- Forgot password panel -->
+          <div id="forgot-panel" style="display:none">
             <label class="field auth-field"><span>Username or email</span>
-              <div class="auth-input-wrap">${ic.user}<input class="input" id="otp-username" autocomplete="username" placeholder="e.g. member" /></div>
+              <div class="auth-input-wrap">${ic.user}<input class="input" id="forgot-username" autocomplete="username" placeholder="e.g. owner" /></div>
             </label>
-            <button type="button" class="btn btn-primary btn-block auth-submit" id="otp-send"><span class="auth-btn-label">Send code</span></button>
-            <div id="otp-step2" style="display:none;margin-top:14px">
-              <div class="otp-boxes" id="otp-boxes">
+            <button type="button" class="btn btn-primary btn-block auth-submit" id="forgot-send"><span class="auth-btn-label">Send reset code</span></button>
+            <div id="forgot-step2" style="display:none;margin-top:14px">
+              <div class="otp-boxes" id="forgot-boxes">
                 ${Array.from({ length: 6 }, (_, i) => `<input class="otp-box" type="text" inputmode="numeric" maxlength="1" data-idx="${i}" autocomplete="one-time-code" />`).join("")}
               </div>
-              <div class="otp-status" id="otp-status"></div>
-              <button type="button" class="btn btn-primary btn-block auth-submit" id="otp-verify"><span class="auth-btn-label">Verify &amp; Sign In</span></button>
-              <div class="otp-resend">
-                <span id="otp-timer"></span>
-                <button type="button" class="link-btn" id="otp-resend" disabled>Resend code</button>
-              </div>
+              <label class="field auth-field" style="margin-top:10px"><span>New password</span>
+                <div class="auth-input-wrap">${ic.lock}<input class="input" type="password" id="forgot-newpw" placeholder="At least 6 characters" /></div>
+              </label>
+              <div class="otp-status" id="forgot-status"></div>
+              <button type="button" class="btn btn-primary btn-block auth-submit" id="forgot-reset"><span class="auth-btn-label">Reset password</span></button>
             </div>
+            <button type="button" class="link-btn" id="forgot-back" style="margin-top:10px">Back to sign in</button>
           </div>
           <div class="auth-demo">
             <div class="auth-demo-title">Quick demo logins</div>
@@ -471,67 +484,222 @@
           <div class="auth-foot">Do not share your password · Ask the owner for help</div>
         </div>
       </div>`;
-    const form = $("#login-form");
     const card = $("#auth-card");
-    const userInput = $("[name=username]", form);
-    const passInput = $("#login-password");
+
+    /* ---------- 2FA + forgot password handlers ---------- */
+    const loginForm = $("#login-form");
+    const loginUsername = $("#login-username");
+    const loginPassword = $("#login-password");
+    const loginBtn = $("#login-btn");
+    const loginError = $("#login-error");
+
+    // password show/hide
     const pwToggle = $("#toggle-pw");
     pwToggle.addEventListener("click", () => {
-      const show = passInput.type === "password";
-      passInput.type = show ? "text" : "password";
+      const show = loginPassword.type === "password";
+      loginPassword.type = show ? "text" : "password";
       pwToggle.classList.toggle("on", show);
-      pwToggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
-      pwToggle.title = show ? "Hide password" : "Show password";
     });
+
+    // demo chips
     $$(".auth-chip", $("#root")).forEach((chip) => {
       chip.addEventListener("click", () => {
         $$(".auth-chip").forEach((c) => c.classList.remove("on"));
         chip.classList.add("on");
-        userInput.value = chip.dataset.demoUser || "";
-        passInput.value = "abf123";
-        const errorBox = $("#login-error");
-        errorBox.style.display = "none";
-        errorBox.classList.remove("show");
+        loginUsername.value = chip.dataset.demoUser || "";
+        loginPassword.value = "abf123";
+        loginError.style.display = "none";
+        loginError.classList.remove("show");
         card.classList.remove("shake");
-        const btn = $("#login-btn");
-        btn.focus();
-        userInput.classList.add("auth-picked");
-        passInput.classList.add("auth-picked");
-        setTimeout(() => {
-          userInput.classList.remove("auth-picked");
-          passInput.classList.remove("auth-picked");
-        }, 650);
+        loginBtn.focus();
       });
     });
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(form);
-      const btn = $("#login-btn");
-      const errorBox = $("#login-error");
-      errorBox.style.display = "none";
-      errorBox.classList.remove("show");
-      btn.disabled = true;
-      btn.classList.add("loading");
-      try {
-        await api("/auth/login", {
-          method: "POST",
-          body: { username: fd.get("username"), password: fd.get("password") },
+
+    let twofaUsername = "";
+    let twofaPassword = "";
+    let twofaTimer = null;
+    const twofaBoxes = $$(".otp-box", $("#twofa-boxes"));
+    const twofaStatus = $("#twofa-status");
+    const twofaPanel = $("#twofa-panel");
+    const twofaVerify = $("#twofa-verify");
+    const twofaResend = $("#twofa-resend");
+    const twofaTimerEl = $("#twofa-timer");
+    const twofaBack = $("#twofa-back");
+
+    function showTwofaStatus(msg, isErr) {
+      twofaStatus.textContent = msg;
+      twofaStatus.classList.toggle("err", !!isErr);
+      twofaStatus.classList.toggle("ok", !isErr);
+    }
+    function startTwofaTimer(seconds) {
+      let left = seconds;
+      twofaResend.disabled = true;
+      if (twofaTimer) clearInterval(twofaTimer);
+      const tick = () => {
+        if (left <= 0) { twofaTimerEl.textContent = ""; twofaResend.disabled = false; clearInterval(twofaTimer); return; }
+        const m = Math.floor(left / 60), s = left % 60;
+        twofaTimerEl.textContent = `Resend in ${m}:${String(s).padStart(2, "0")}`;
+        left -= 1;
+      };
+      tick();
+      twofaTimer = setInterval(tick, 1000);
+    }
+    function wireBoxes(boxes) {
+      boxes.forEach((box, i) => {
+        box.addEventListener("input", (e) => {
+          const v = (e.target.value || "").replace(/\D/g, "").slice(0, 1);
+          e.target.value = v;
+          if (v) { e.target.classList.add("filled"); if (i < boxes.length - 1) boxes[i + 1].focus(); }
+          else e.target.classList.remove("filled");
         });
-        await boot();
+        box.addEventListener("keydown", (e) => {
+          if (e.key === "Backspace" && !box.value && i > 0) { boxes[i - 1].focus(); boxes[i - 1].value = ""; boxes[i - 1].classList.remove("filled"); }
+        });
+        box.addEventListener("paste", (e) => {
+          e.preventDefault();
+          const text = (e.clipboardData || window.clipboardData).getData("text").replace(/\D/g, "").slice(0, 6);
+          text.split("").forEach((ch, idx) => { if (boxes[idx]) { boxes[idx].value = ch; boxes[idx].classList.add("filled"); } });
+          const next = Math.min(text.length, 5); boxes[next].focus();
+        });
+      });
+    }
+    wireBoxes(twofaBoxes);
+
+    function showLoginPanel() {
+      loginForm.style.display = "";
+      twofaPanel.style.display = "none";
+      $("#forgot-panel").style.display = "none";
+    }
+
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(loginForm);
+      loginError.style.display = "none";
+      loginError.classList.remove("show");
+      loginBtn.disabled = true;
+      loginBtn.classList.add("loading");
+      try {
+        const r = await api("/auth/login", { method: "POST", body: { username: fd.get("username"), password: fd.get("password") } });
+        if (r && r.requires_otp) {
+          twofaUsername = String(fd.get("username") || "").trim();
+          twofaPassword = String(fd.get("password") || "");
+          loginForm.style.display = "none";
+          twofaPanel.style.display = "";
+          showTwofaStatus(r.message || "Code sent.", false);
+          twofaBoxes.forEach((b) => { b.value = ""; b.classList.remove("filled"); });
+          twofaBoxes[0].focus();
+          startTwofaTimer(60);
+        } else {
+          await boot();
+        }
       } catch (err) {
-        errorBox.textContent = err.message;
-        errorBox.style.display = "block";
-        errorBox.classList.add("show");
+        loginError.textContent = err.message;
+        loginError.style.display = "block";
+        loginError.classList.add("show");
         card.classList.remove("shake");
         void card.offsetWidth;
         card.classList.add("shake");
-        btn.disabled = false;
-        btn.classList.remove("loading");
+      } finally {
+        loginBtn.disabled = false;
+        loginBtn.classList.remove("loading");
       }
     });
 
-    /* ---------- OTP tab ---------- */
-    const tabs = $$(".auth-tab", $("#root"));
+    twofaVerify.addEventListener("click", async () => {
+      const code = twofaBoxes.map((b) => b.value || "").join("");
+      if (code.length !== 6) { showTwofaStatus("Enter the 6-digit code.", true); return; }
+      twofaVerify.disabled = true;
+      twofaVerify.classList.add("loading");
+      try {
+        await api("/auth/2fa/verify", { method: "POST", body: { username: twofaUsername, code } });
+        if (twofaTimer) clearInterval(twofaTimer);
+        await boot();
+      } catch (err) {
+        showTwofaStatus(err.message, true);
+        twofaBoxes.forEach((b) => { b.value = ""; b.classList.remove("filled"); });
+        twofaBoxes[0].focus();
+      } finally {
+        twofaVerify.disabled = false;
+        twofaVerify.classList.remove("loading");
+      }
+    });
+    twofaResend.addEventListener("click", async () => {
+      twofaResend.disabled = true;
+      try {
+        const r = await api("/auth/login", { method: "POST", body: { username: twofaUsername, password: twofaPassword } });
+        if (r && r.requires_otp) {
+          showTwofaStatus(r.message || "Code sent.", false);
+          twofaBoxes.forEach((b) => { b.value = ""; b.classList.remove("filled"); });
+          twofaBoxes[0].focus();
+          startTwofaTimer(60);
+        }
+      } catch (err) {
+        showTwofaStatus(err.message, true);
+      }
+    });
+    twofaBack.addEventListener("click", () => { if (twofaTimer) clearInterval(twofaTimer); showLoginPanel(); });
+
+    // forgot password
+    const forgotLink = $("#forgot-link");
+    const forgotPanel = $("#forgot-panel");
+    const forgotUsername = $("#forgot-username");
+    const forgotSend = $("#forgot-send");
+    const forgotStep2 = $("#forgot-step2");
+    const forgotBoxes = $$(".otp-box", $("#forgot-boxes"));
+    const forgotNewPw = $("#forgot-newpw");
+    const forgotStatus = $("#forgot-status");
+    const forgotReset = $("#forgot-reset");
+    const forgotBack = $("#forgot-back");
+    wireBoxes(forgotBoxes);
+    function showForgotStatus(msg, isErr) {
+      forgotStatus.textContent = msg;
+      forgotStatus.classList.toggle("err", !!isErr);
+      forgotStatus.classList.toggle("ok", !isErr);
+    }
+    forgotLink.addEventListener("click", () => { loginForm.style.display = "none"; forgotPanel.style.display = ""; twofaPanel.style.display = "none"; });
+    forgotBack.addEventListener("click", showLoginPanel);
+    forgotSend.addEventListener("click", async () => {
+      const u = (forgotUsername.value || "").trim();
+      if (!u) { showForgotStatus("Enter your username or email.", true); return; }
+      forgotSend.disabled = true;
+      forgotSend.classList.add("loading");
+      try {
+        const r = await api("/auth/forgot/request", { method: "POST", body: { username: u } });
+        forgotStep2.style.display = "";
+        showForgotStatus(r.message || "Code sent.", false);
+        forgotBoxes.forEach((b) => { b.value = ""; b.classList.remove("filled"); });
+        forgotBoxes[0].focus();
+      } catch (err) {
+        showForgotStatus(err.message, true);
+      } finally {
+        forgotSend.disabled = false;
+        forgotSend.classList.remove("loading");
+      }
+    });
+    forgotReset.addEventListener("click", async () => {
+      const u = (forgotUsername.value || "").trim();
+      const code = forgotBoxes.map((b) => b.value || "").join("");
+      const np = (forgotNewPw.value || "").trim();
+      if (code.length !== 6) { showForgotStatus("Enter the 6-digit code.", true); return; }
+      if (np.length < 6) { showForgotStatus("New password must be at least 6 characters.", true); return; }
+      forgotReset.disabled = true;
+      forgotReset.classList.add("loading");
+      try {
+        const r = await api("/auth/forgot/reset", { method: "POST", body: { username: u, code, new_password: np } });
+        showForgotStatus(r.message || "Password reset.", false);
+        setTimeout(() => showLoginPanel(), 1200);
+      } catch (err) {
+        showForgotStatus(err.message, true);
+        forgotBoxes.forEach((b) => { b.value = ""; b.classList.remove("filled"); });
+        forgotBoxes[0].focus();
+      } finally {
+        forgotReset.disabled = false;
+        forgotReset.classList.remove("loading");
+      }
+    });
+  }
+
+  async function logout() {
     tabs.forEach((t) => {
       t.addEventListener("click", () => {
         tabs.forEach((x) => x.classList.remove("on"));

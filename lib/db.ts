@@ -399,10 +399,12 @@ async function seed() {
   const users = await one<{ n: number }>("SELECT COUNT(*) AS n FROM users");
   if (Number(users?.n ?? 0) === 0) {
     const pw = hashPassword(process.env.OWNER_PASSWORD || "abf123");
-    await run("INSERT INTO users (username, password_hash, name, role, active) VALUES (?, ?, ?, 'owner', 1)", [
+    const ownerEmail = process.env.OWNER_EMAIL || "abf.khamgaon@gmail.com";
+    await run("INSERT INTO users (username, password_hash, name, email, role, active) VALUES (?, ?, ?, ?, 'owner', 1)", [
       "owner",
       pw,
       "Gym Owner",
+      ownerEmail,
     ]);
   }
 
