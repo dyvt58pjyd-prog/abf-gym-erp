@@ -1275,3 +1275,17 @@ button, a, .icon-btn { touch-action: manipulation; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ------------------------------ member profile modal ------------------------------ */
+.profile-grid { display: grid; gap: 14px; }
+.profile-head { display: flex; align-items: center; gap: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.profile-section h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.16em; color: var(--muted); margin-bottom: 8px; }
+.profile-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+.profile-rows > div { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.04); }
+.profile-rows span { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted-2); font-weight: 700; }
+.profile-rows strong { font-size: 13px; color: var(--text); font-weight: 600; }
+@media (max-width: 520px) { .profile-rows { grid-template-columns: 1fr; } }
+
+/* ------------------------------ pagination ------------------------------ */
+.pagination { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.pagination .btn:disabled { opacity: 0.4; cursor: not-allowed; }

@@ -1844,6 +1844,7 @@
       if (searchEl && searchEl.value.trim()) q.set("search", searchEl.value.trim());
       if (filterEl && filterEl.value !== "all") q.set("status", filterEl.value);
       state.members = await api("/members" + (q.toString() ? "?" + q.toString() : ""));
+    state.membersPage = 1;
       renderMembersTable(state.members);
     };
 
@@ -1879,6 +1880,7 @@
       }
     });
     $("#members-table").addEventListener("click", (e) => {
+      const profile = e.target.closest("[data-profile]");
       const pass = e.target.closest("[data-pass]");
       const progress = e.target.closest("[data-progress]");
       const loyalty = e.target.closest("[data-loyalty]");
@@ -1893,7 +1895,10 @@
       const freeze = e.target.closest("[data-freeze]");
       const unfreeze = e.target.closest("[data-unfreeze]");
       const find = (id) => state.members.find((m) => m.id === Number(id));
-      if (pass) {
+      if (profile) {
+        const m = find(profile.dataset.profile);
+        if (m) openMemberProfile(m);
+      } else if (pass) {
         const m = find(pass.dataset.pass);
         if (m) openPassModal(m);
       } else if (freeze) {
@@ -1968,6 +1973,71 @@
     await refresh();
   }
 
+  function openMemberProfile(m) {
+    const g = state.gym;
+    const modal = openModal({
+      title: "Member Profile",
+      subtitle: `${m.name} · ${m.member_code || ""}`,
+      body: `
+        <div class="profile-grid">
+          <div class="profile-head">
+            ${avatar(m.name, m.photo)}
+            <div>
+              <div class="cell-name" style="font-size:18px">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad">⚠ High risk</span>` : ""}</div>
+              <div class="cell-sub">${esc(m.member_code || "")} · ${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}</div>
+              <div style="margin-top:6px">${memberPill(m)}</div>
+            </div>
+          </div>
+          <div class="profile-section">
+            <h3>Personal</h3>
+            <div class="profile-rows">
+              <div><span>Gender</span><strong>${esc(m.gender || "—")}</strong></div>
+              <div><span>Date of birth</span><strong>${m.dob ? fmtDate(m.dob) : "—"}</strong></div>
+              <div><span>Height</span><strong>${m.height_cm ? m.height_cm + " cm" : "—"}</strong></div>
+              <div><span>Referred by</span><strong>${esc(m.referred_by || "—")}</strong></div>
+              <div><span>Joined</span><strong>${fmtDate(m.created_at ? String(m.created_at).slice(0,10) : "")}</strong></div>
+            </div>
+          </div>
+          <div class="profile-section">
+            <h3>Contact & Address</h3>
+            <div class="profile-rows">
+              <div><span>Phone</span><strong>${esc(m.phone || "—")}</strong></div>
+              <div><span>Email</span><strong>${esc(m.email || "—")}</strong></div>
+              <div><span>Address</span><strong>${esc(m.address || "—")}</strong></div>
+              <div><span>Area</span><strong>${esc(m.area || "—")}</strong></div>
+              <div><span>City</span><strong>${esc(m.city || "—")}</strong></div>
+              <div><span>Pincode</span><strong>${esc(m.pincode || "—")}</strong></div>
+            </div>
+          </div>
+          <div class="profile-section">
+            <h3>Membership</h3>
+            <div class="profile-rows">
+              <div><span>Plan</span><strong>${m.plan_name ? esc(m.plan_name) + (m.plan_months ? ` (${m.plan_months} mo)` : "") : "—"}</strong></div>
+              <div><span>Started</span><strong>${fmtDate(m.start_date)}</strong></div>
+              <div><span>Expires</span><strong>${fmtDate(m.expiry_date)}</strong> <span class="cell-sub">${expiryNote(m)}</span></div>
+              <div><span>Status</span><strong>${esc(m.eff_status || m.status)}</strong></div>
+              ${m.eff_status === "frozen" && m.frozen_until ? `<div><span>Frozen until</span><strong>${fmtDate(m.frozen_until)}</strong></div>` : ""}
+              <div><span>Balance due</span><strong class="neg">${Number(m.balance) > 0 ? fmtMoney(m.balance) : "—"}</strong></div>
+              <div><span>Loyalty points</span><strong>${Number(m.loyalty_points) || 0}</strong></div>
+              <div><span>Family group</span><strong>${esc(m.family_group_name || "—")}</strong></div>
+              <div><span>Last check-in</span><strong>${m.last_checkin ? fmtDate(m.last_checkin) : "—"}</strong></div>
+            </div>
+          </div>
+          ${m.notes ? `<div class="profile-section"><h3>Notes</h3><p class="cell-sub" style="white-space:pre-wrap">${esc(m.notes)}</p></div>` : ""}
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close2>Close</button>
+            ${state.caps.manage_members ? `<button type="button" class="btn btn-ghost" data-edit-profile="${m.id}">Edit</button>` : ""}
+            ${state.caps.manage_payments ? `<button type="button" class="btn btn-primary" data-renew-profile="${m.id}">Renew</button>` : ""}
+          </div>
+        </div>`,
+    });
+    $("[data-close2]", modal).addEventListener("click", closeModal);
+    const editBtn = $("[data-edit-profile]", modal);
+    if (editBtn) editBtn.addEventListener("click", () => { closeModal(); openMemberModal(m); });
+    const renewBtn = $("[data-renew-profile]", modal);
+    if (renewBtn) renewBtn.addEventListener("click", () => { closeModal(); openRenewModal(m); });
+  }
+
   function memberActionsHtml(m, labeled) {
     const cls = labeled ? "btn btn-ghost btn-sm member-action-btn" : "icon-btn";
     const aCls = labeled ? "btn btn-ghost btn-sm member-action-btn" : "icon-btn";
@@ -1980,6 +2050,7 @@
         ? `<a class="${aCls}" href="${href}" target="_blank" rel="noopener">${icon} <span>${label}</span></a>`
         : `<a class="${aCls}" target="_blank" rel="noopener" title="${label}" aria-label="${label}" href="${href}">${icon}</a>`;
     const items = [
+      btn(`data-profile="${m.id}"`, ic.user, "Profile"),
       btn(`data-pass="${m.id}"`, ic.qr, "QR Pass"),
       btn(`data-progress="${m.id}"`, ic.activity, "Progress"),
       btn(`data-loyalty="${m.id}"`, ic.star || ic.trophy, "Points"),
@@ -2019,6 +2090,7 @@
     return items.join("");
   }
 
+  const MEMBERS_PAGE_SIZE = 12;
   function renderMembersTable(members) {
     const wrap = $("#members-table");
     if (!members.length) {
@@ -2027,9 +2099,17 @@
       if (b) b.addEventListener("click", () => openMemberModal());
       return;
     }
+    const page = state.membersPage || 1;
+    const totalPages = Math.max(1, Math.ceil(members.length / MEMBERS_PAGE_SIZE));
+    if (page > totalPages) state.membersPage = totalPages;
+    const curPage = state.membersPage || 1;
+    const startIdx = (curPage - 1) * MEMBERS_PAGE_SIZE;
+    const pageMembers = members.slice(startIdx, startIdx + MEMBERS_PAGE_SIZE);
+    const tp = Math.max(1, Math.ceil(members.length / MEMBERS_PAGE_SIZE));
+    const paginationHtml = tp > 1 ? `<div class="pagination"><button class="btn btn-ghost btn-sm" data-page="prev" ${curPage <= 1 ? "disabled" : ""}>Prev</button><span>Page ${curPage} of ${tp} · ${members.length} members</span><button class="btn btn-ghost btn-sm" data-page="next" ${curPage >= tp ? "disabled" : ""}>Next</button></div>` : `<div class="pagination"><span>${members.length} members</span></div>`;
     const isMobile = window.matchMedia && window.matchMedia("(max-width: 720px)").matches;
     if (isMobile) {
-      wrap.innerHTML = `<div class="member-cards">${members.map((m) => `
+      wrap.innerHTML = `<div class="member-cards">${pageMembers.map((m) => `
         <article class="member-card">
           <div class="member-card-head">
             ${avatar(m.name, m.photo)}
@@ -2045,12 +2125,20 @@
             <div><span>Expires</span><strong>${fmtDate(m.expiry_date)}</strong> <span class="cell-sub">${expiryNote(m)}</span>${m.eff_status === "frozen" && m.frozen_until ? ` <span class="cell-sub">Frozen until ${fmtDate(m.frozen_until)}</span>` : ""}</div>
           </div>
           <div class="member-card-actions">${memberActionsHtml(m, true)}</div>
-        </article>`).join("")}</div>`;
+        </article>`).join("")}</div>${paginationHtml}`;
+      // pagination handlers
+      wrap.querySelectorAll("[data-page]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (btn.dataset.page === "prev" && (state.membersPage || 1) > 1) state.membersPage--;
+          if (btn.dataset.page === "next") state.membersPage = (state.membersPage || 1) + 1;
+          renderMembersTable(state.members);
+        });
+      });
       return;
     }
     wrap.innerHTML = `<div class="table-wrap"><table class="table">
       <thead><tr><th>Member</th><th>Plan</th><th>Started</th><th>Expires</th><th>Status</th><th class="ta-right">Actions</th></tr></thead>
-      <tbody>${members
+      <tbody>${pageMembers
         .map((m) => {
           const actions = memberActionsHtml(m, true);
           return `<tr>
@@ -2063,7 +2151,14 @@
           </tr>`;
         })
         .join("")}</tbody>
-    </table></div>`;
+    </table></div>${paginationHtml}`;
+    wrap.querySelectorAll("[data-page]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.page === "prev" && (state.membersPage || 1) > 1) state.membersPage--;
+        if (btn.dataset.page === "next") state.membersPage = (state.membersPage || 1) + 1;
+        renderMembersTable(state.members);
+      });
+    });
   }
 
   function openFreezeModal(member) {
