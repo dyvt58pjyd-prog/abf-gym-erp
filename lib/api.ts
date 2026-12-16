@@ -914,8 +914,10 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const b = await body(req);
     const name = String(b.name || "").trim();
     const phone = String(b.phone || "").trim();
+    const email = String(b.email || "").trim();
     if (!name) return err("Name is required.");
     if (!phone) return err("Phone is required.");
+    if (!isEmail(email)) return err("A valid email is required.");
     const plan = await one<any>("SELECT * FROM plans WHERE id = ?", [Number(b.plan_id)]);
     if (!plan) return err("Select a valid plan.");
     const start = isDate(b.start_date) ? b.start_date : todayStr();
@@ -935,13 +937,14 @@ async function handleInner(req: NextRequest): Promise<Response> {
       if (!(paid >= 0) || !Number.isFinite(paid)) return err("Amount paid must be 0 or more.");
       balance = Math.max(0, finalPrice - paid);
     }
+    const photo = String(b.photo || "").trim();
     const res = await run(
-      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm, dob)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm, dob, photo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
       [
         name,
         phone,
-        String(b.email || "").trim(),
+        email,
         String(b.gender || ""),
         plan.id,
         start,
@@ -952,11 +955,14 @@ async function handleInner(req: NextRequest): Promise<Response> {
         balance,
         height,
         dob,
+        photo,
       ],
     );
+    let invoiceNo = "";
     if (paid > 0) {
+      invoiceNo = await nextInvoice();
       await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
-        await nextInvoice(),
+        invoiceNo,
         res.id,
         paid,
         pickMethod(b.payment_method),
@@ -965,6 +971,12 @@ async function handleInner(req: NextRequest): Promise<Response> {
       ]);
     }
     if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
+    // send welcome letter + receipt by email
+    const g = await getGymInfo();
+    const welcomeText = `Welcome to ${g.gym_name}, ${name}!\n\nYour membership details:\n- Plan: ${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})\n- Start date: ${start}\n- Expiry date: ${expiry}\n- Phone: ${phone}\n- Email: ${email}\n${paid > 0 ? `- Amount paid: ₹${paid}\n- Invoice: ${invoiceNo}\n` : ""}${balance > 0 ? `- Pending balance: ₹${balance}\n` : ""}\n${g.phone ? `Contact: ${g.phone}\n` : ""}${g.address ? `Address: ${g.address}\n` : ""}\n— ${g.gym_name}`;
+    try {
+      await sendMail({ to: email, subject: `Welcome to ${g.gym_name} — ${name}`, text: welcomeText });
+    } catch { /* do not block */ }
     await audit(user, "member", `Added member ${name} on ${plan.name}${balance > 0 ? ` (balance ₹${balance})` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
     return json(await getMember(res.id), 201);
   }
@@ -983,8 +995,10 @@ async function handleInner(req: NextRequest): Promise<Response> {
       const b = await body(req);
       const name = b.name !== undefined ? String(b.name).trim() : member.name;
       const phone = b.phone !== undefined ? String(b.phone).trim() : member.phone;
+      const email = b.email !== undefined ? String(b.email).trim() : (member.email || "");
       if (!name) return err("Name is required.");
       if (!phone) return err("Phone is required.");
+      if (!isEmail(email)) return err("A valid email is required.");
       const planId = b.plan_id !== undefined ? Number(b.plan_id) : member.plan_id;
       const plan = planId ? await one<any>("SELECT * FROM plans WHERE id = ?", [planId]) : null;
       if (planId && !plan) return err("Select a valid plan.");
@@ -1004,12 +1018,13 @@ async function handleInner(req: NextRequest): Promise<Response> {
         else dob = b.dob;
       }
       const frozenUntil = status === "frozen" ? (member.status === "frozen" ? member.frozen_until || "" : "") : "";
+      const photo = b.photo !== undefined ? String(b.photo).trim() : (member.photo || "");
       await run(
-        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ?, dob = ?, frozen_until = ? WHERE id = ?`,
+        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ?, dob = ?, frozen_until = ?, photo = ? WHERE id = ?`,
         [
           name,
           phone,
-          b.email !== undefined ? String(b.email).trim() : member.email,
+          email,
           b.gender !== undefined ? String(b.gender) : member.gender,
           planId || null,
           start,
@@ -1020,6 +1035,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           height,
           dob,
           frozenUntil,
+          photo,
           id,
         ],
       );
@@ -1090,6 +1106,17 @@ async function handleInner(req: NextRequest): Promise<Response> {
       ]);
     }
     if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
+    // send receipt by email
+    const gm = await getGymInfo();
+    if (isEmail(member.email)) {
+      try {
+        await sendMail({
+          to: member.email,
+          subject: `${gm.gym_name} renewal receipt — ${invoice}`,
+          text: `Hello ${member.name},\n\nYour membership has been renewed.\n\n- Plan: ${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})\n- New expiry: ${expiry}\n- Amount paid: ₹${paid}\n- Invoice: ${invoice}\n${extraDue > 0 ? `- Pending balance: ₹${extraDue}\n` : ""}\n${gm.phone ? `Contact: ${gm.phone}\n` : ""}\n— ${gm.gym_name}`,
+        });
+      } catch { /* ignore */ }
+    }
     await audit(user, "member", `Renewed ${member.name} on ${plan.name} (${invoice})${extraDue > 0 ? ` · balance ₹${extraDue}` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
     return json({ member: await getMember(id), invoice_no: invoice, balance: Number(member.balance || 0) + extraDue });
   }
@@ -1187,6 +1214,16 @@ async function handleInner(req: NextRequest): Promise<Response> {
       isDate(b.date) ? b.date : todayStr(),
       String(b.note || "").trim(),
     ]);
+    const gm = await getGymInfo();
+    if (isEmail(member.email)) {
+      try {
+        await sendMail({
+          to: member.email,
+          subject: `${gm.gym_name} payment receipt — ${invoice}`,
+          text: `Hello ${member.name},\n\nWe received your payment.\n\n- Amount: ₹${amount}\n- Invoice: ${invoice}\n- Date: ${isDate(b.date) ? b.date : todayStr()}\n- Method: ${pickMethod(b.method)}\n${String(b.note || "").trim() ? `- Note: ${String(b.note).trim()}\n` : ""}\n${gm.phone ? `Contact: ${gm.phone}\n` : ""}\n— ${gm.gym_name}`,
+        });
+      } catch { /* ignore */ }
+    }
     await audit(user, "payment", `Recorded payment ${invoice} of ₹${amount} from ${member.name}`);
     return json({ ok: true, invoice_no: invoice }, 201);
   }
@@ -1636,18 +1673,27 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const qty = Number(b.qty);
     if (!Number.isInteger(qty) || qty < 1) return err("Quantity must be 1 or more.");
     if (Number(prod.stock) < qty) return err(`Only ${prod.stock} left in stock for ${prod.name}.`);
-    let memberId: number | null = null;
+    let member: any = null;
     if (b.member_id) {
-      const m = await getMember(Number(b.member_id));
-      if (!m) return err("Select a valid member or leave it as walk-in.");
-      memberId = m.id;
+      member = await getMember(Number(b.member_id));
+      if (!member) return err("Select a valid member or leave it as walk-in.");
     }
     const total = Number(prod.price) * qty;
     await run(
       "INSERT INTO sales (product_id, member_id, qty, unit_price, total, method, date) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [prod.id, memberId, qty, prod.price, total, pickMethod(b.method), isDate(b.date) ? b.date : todayStr()],
+      [prod.id, member ? member.id : null, qty, prod.price, total, pickMethod(b.method), isDate(b.date) ? b.date : todayStr()],
     );
     await run("UPDATE products SET stock = stock - ? WHERE id = ?", [qty, prod.id]);
+    if (member && isEmail(member.email)) {
+      const gm = await getGymInfo();
+      try {
+        await sendMail({
+          to: member.email,
+          subject: `${gm.gym_name} store receipt — ${prod.name}`,
+          text: `Hello ${member.name},\n\nThank you for your purchase.\n\n- Item: ${prod.name}\n- Qty: ${qty}\n- Unit price: ₹${prod.price}\n- Total: ₹${total}\n- Date: ${isDate(b.date) ? b.date : todayStr()}\n- Method: ${pickMethod(b.method)}\n\n${gm.phone ? `Contact: ${gm.phone}\n` : ""}\n— ${gm.gym_name}`,
+        });
+      } catch { /* ignore */ }
+    }
     await audit(user, "store", `Sold ${qty} x ${prod.name} for ₹${total}`);
     return json({ ok: true, total }, 201);
   }

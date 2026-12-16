@@ -177,7 +177,7 @@
       .join("")
       .toUpperCase();
   }
-  const avatar = (name) => `<span class="avatar">${esc(initials(name))}</span>`;
+  const avatar = (name, photo) => photo ? `<img class="avatar" src="${esc(photo)}" alt="${esc(initials(name))}" style="object-fit:cover" />` : `<span class="avatar">${esc(initials(name))}</span>`;
   const pill = (key, label) => `<span class="pill pill-${key}">${esc(label ?? cap(key))}</span>`;
 
   function memberPill(m) {
@@ -1918,7 +1918,7 @@
               : "",
           ].join("");
           return `<tr>
-            <td><div class="member-cell">${avatar(m.name)}<div><div class="cell-name">${esc(m.name)}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}</div></div></div></td>
+            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}</div></div></div></td>
             <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>
             <td class="nowrap">${fmtDate(m.start_date)}</td>
             <td class="nowrap"><div>${fmtDate(m.expiry_date)}</div><div class="cell-sub">${expiryNote(m)}</div>${m.eff_status === "frozen" && m.frozen_until ? `<div class="cell-sub">Frozen until ${fmtDate(m.frozen_until)}</div>` : ""}</td>
@@ -2199,7 +2199,20 @@
           <label class="field"><span>Phone *</span><input class="input" name="phone" required placeholder="e.g. 98200 11223" value="${esc(member?.phone || lead?.phone || "")}" /></label>
         </div>
         <div class="form-row">
-          <label class="field"><span>Email</span><input class="input" type="email" name="email" placeholder="Optional" value="${esc(member?.email || "")}" /></label>
+          <label class="field"><span>Email *</span><input class="input" type="email" name="email" required placeholder="name@example.com" value="${esc(member?.email || "")}" /></label>
+          <label class="field"><span>Live photo (identity)</span>
+            <div class="photo-capture">
+              <video id="photo-video" autoplay playsinline style="display:none;width:160px;height:120px;border-radius:8px;background:#000"></video>
+              <canvas id="photo-canvas" style="display:none"></canvas>
+              <img id="photo-preview" src="${esc(member?.photo || "")}" alt="" style="width:80px;height:80px;border-radius:50%;object-fit:cover;${member?.photo ? "" : "display:none"}" />
+              <div class="photo-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="photo-start">Open camera</button>
+                <button type="button" class="btn btn-primary btn-sm" id="photo-snap" style="display:none">Capture</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="photo-clear" style="display:none">Remove</button>
+              </div>
+              <input type="hidden" name="photo" id="photo-data" value="${esc(member?.photo || "")}" />
+            </div>
+          </label>
           <label class="field"><span>Gender</span>
             <select class="input select" name="gender">
               ${["", "Male", "Female", "Other"].map((g) => `<option value="${g}" ${(member?.gender || "") === g ? "selected" : ""}>${g || "Select"}</option>`).join("")}
@@ -2252,7 +2265,60 @@
       body,
     });
     const form = $("#member-form", modal);
-    $("[data-cancel]", form).addEventListener("click", closeModal);
+    // live photo capture
+    const video = $("#photo-video", modal);
+    const canvas = $("#photo-canvas", modal);
+    const preview = $("#photo-preview", modal);
+    const snapBtn = $("#photo-snap", modal);
+    const clearBtn = $("#photo-clear", modal);
+    const startBtn = $("#photo-start", modal);
+    const dataInput = $("#photo-data", modal);
+    let stream = null;
+    startBtn.addEventListener("click", async () => {
+      if (stream) return;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 320, height: 240 } });
+        video.srcObject = stream;
+        video.style.display = "";
+        snapBtn.style.display = "";
+        startBtn.style.display = "none";
+      } catch (e) {
+        toast("Camera not available: " + e.message, "err");
+      }
+    });
+    snapBtn.addEventListener("click", () => {
+      const w = video.videoWidth || 320, h = video.videoHeight || 240;
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, w, h);
+      // resize to 160x160 jpeg
+      const out = document.createElement("canvas");
+      out.width = 160; out.height = 160;
+      const octx = out.getContext("2d");
+      const size = Math.min(w, h);
+      const sx = (w - size) / 2, sy = (h - size) / 2;
+      octx.drawImage(canvas, sx, sy, size, size, 0, 0, 160, 160);
+      const data = out.toDataURL("image/jpeg", 0.7);
+      dataInput.value = data;
+      preview.src = data;
+      preview.style.display = "";
+      // stop camera
+      if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+      video.style.display = "none";
+      snapBtn.style.display = "none";
+      clearBtn.style.display = "";
+      startBtn.style.display = "";
+      startBtn.textContent = "Retake";
+    });
+    clearBtn.addEventListener("click", () => {
+      dataInput.value = "";
+      preview.src = "";
+      preview.style.display = "none";
+      clearBtn.style.display = "none";
+      startBtn.textContent = "Open camera";
+    });
+    $("[data-cancel]", form).addEventListener("click", () => { if (stream) stream.getTracks().forEach((t) => t.stop()); closeModal(); });
+
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
@@ -2267,6 +2333,7 @@
         referred_by: String(fd.get("referred_by") || "").trim(),
         height_cm: fd.get("height_cm") === "" ? null : Number(fd.get("height_cm")),
         dob: String(fd.get("dob") || ""),
+        photo: String(fd.get("photo") || "").trim(),
       };
       if (isEdit) {
         payload.status = String(fd.get("status") || "active");

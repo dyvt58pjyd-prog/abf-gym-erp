@@ -134,6 +134,7 @@ const SCHEMA = [
     notes TEXT DEFAULT '',
     referred_by TEXT DEFAULT '',
     qr_token TEXT NOT NULL DEFAULT '',
+    photo TEXT DEFAULT '',
     dob TEXT DEFAULT '',
     frozen_until TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -371,6 +372,7 @@ const SCHEMA = [
 
 const MIGRATIONS = [
   `ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''`,
+  `ALTER TABLE members ADD COLUMN photo TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN balance REAL NOT NULL DEFAULT 0`,
   `ALTER TABLE members ADD COLUMN height_cm REAL`,
   `ALTER TABLE members ADD COLUMN dob TEXT DEFAULT ''`,
