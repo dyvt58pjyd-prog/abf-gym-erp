@@ -5,7 +5,7 @@ Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on
 
 ## Features
 
-- **Login with roles:** owner, reception, trainer, member, store manager, auditor (read-only). Each role sees only its own pages and actions.
+- **Login with roles:** owner, reception, trainer, member, store manager, auditor (read-only). Each role sees only its own pages and actions. Animated login screen with floating icons, glowing rings, a light sweep, password show/hide and quick demo login buttons. Demo accounts are seeded for reception, trainer and member roles.
 - **Notifications bell:** shows memberships expiring soon or expired, leads to follow up, and low stock.
 - **Animated interface:** page and card transitions, count-up numbers, growing charts, staggered tables, modal and toast motion, animated login screen. It slows down for users who turn on reduced motion.
 - **Account page:** every user can see their profile and change their own password.
@@ -55,6 +55,19 @@ First run creates `data/abf.db` and seeds demo data: 4 plans, 7 members, trainer
 
 **Default owner login:** username `owner`, password `abf123` (or the value of `OWNER_PASSWORD`). Change it in **Settings → Change My Password** right away.
 
+**Demo logins for other roles** (same password `abf123`, or the value of `DEMO_PASSWORD`):
+
+| Username | Role | Linked to |
+| --- | --- | --- |
+| `reception` | Reception | Front Desk |
+| `reception2` | Reception | Evening Reception |
+| `trainer` | Trainer | Rahul Deshmukh |
+| `trainer2` | Trainer | Sneha Patil |
+| `member` | Member | Aarav Sharma |
+| `member2` | Member | Priya Nair |
+
+The login screen has quick demo buttons that fill these logins. **Delete or change the demo accounts in Settings before real use.**
+
 ## Environment variables
 
 Copy `.env.example` to `.env.local` for local work. Never commit `.env*` files.
@@ -65,6 +78,7 @@ Copy `.env.example` to `.env.local` for local work. Never commit `.env*` files.
 | `TURSO_AUTH_TOKEN` | Production | Token for the Turso database |
 | `SESSION_SECRET` | Production | Random string used to sign login cookies: `openssl rand -hex 32` |
 | `OWNER_PASSWORD` | Optional | Password for the seeded `owner` account (default `abf123`) |
+| `DEMO_PASSWORD` | Optional | Password for the seeded demo logins: reception, trainer, member (default `abf123`) |
 
 ## Deploy to GitHub
 

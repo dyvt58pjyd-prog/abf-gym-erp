@@ -44,7 +44,18 @@
     chat: svg('<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8Z"/>'),
     box: svg('<path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>'),
     spark: svg('<path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/>'),
+    lock: svg('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'),
   };
+
+  const DEMO_LOGINS = [
+    { user: "owner", label: "Owner" },
+    { user: "reception", label: "Reception" },
+    { user: "reception2", label: "Reception 2" },
+    { user: "trainer", label: "Trainer" },
+    { user: "trainer2", label: "Trainer 2" },
+    { user: "member", label: "Member" },
+    { user: "member2", label: "Member 2" },
+  ];
 
   function parseCsv(text) {
     const rows = [];
@@ -340,29 +351,85 @@
     }
     $("#root").innerHTML = `
       <div class="auth-screen">
-        <div class="auth-card">
+        <div class="auth-bg" aria-hidden="true">
+          <span class="auth-grid"></span>
+          <span class="auth-ring ring-1"></span>
+          <span class="auth-ring ring-2"></span>
+          <span class="auth-float fl-1">${ic.dumbbell}</span>
+          <span class="auth-float fl-2">${ic.activity}</span>
+          <span class="auth-float fl-3">${ic.trophy}</span>
+          <span class="auth-float fl-4">${ic.target}</span>
+          <span class="auth-streak s-1"></span>
+          <span class="auth-streak s-2"></span>
+          <span class="auth-streak s-3"></span>
+        </div>
+        <div class="auth-card" id="auth-card">
           <div class="auth-logo-card">
             <img src="/logo.png" alt="${esc(info.gym_name || "All Body Fitness")} logo" class="auth-logo" width="640" height="386" />
           </div>
-          <div class="auth-sub">${esc(info.tagline || "Staff & member portal")}</div>
+          <div class="auth-hello">Welcome back</div>
+          <div class="auth-sub">${esc(info.tagline || "Staff & member portal")} · Sign in to continue</div>
           <div class="auth-error" id="login-error" ${message ? 'style="display:block"' : ""}>${esc(message)}</div>
-          <form id="login-form" class="form">
-            <label class="field"><span>Username</span><input class="input" name="username" required autocomplete="username" placeholder="e.g. owner" /></label>
-            <label class="field"><span>Password</span><input class="input" type="password" name="password" required autocomplete="current-password" placeholder="Your password" /></label>
-            <button type="submit" class="btn btn-primary btn-block" id="login-btn">Sign In</button>
+          <form id="login-form" class="form auth-form">
+            <label class="field auth-field"><span>Username</span>
+              <div class="auth-input-wrap">${ic.user}<input class="input" name="username" required autocomplete="username" placeholder="e.g. owner" /></div>
+            </label>
+            <label class="field auth-field"><span>Password</span>
+              <div class="auth-input-wrap">${ic.lock}<input class="input" type="password" name="password" id="login-password" required autocomplete="current-password" placeholder="Your password" /><button type="button" class="auth-eye" id="toggle-pw" aria-label="Show password" title="Show password">${ic.eye}</button></div>
+            </label>
+            <button type="submit" class="btn btn-primary btn-block auth-submit" id="login-btn"><span class="auth-btn-label">Sign In</span></button>
           </form>
-          <div class="auth-foot">Secure portal · Ask the owner for your login</div>
+          <div class="auth-demo">
+            <div class="auth-demo-title">Quick demo logins</div>
+            <div class="auth-demo-chips">${DEMO_LOGINS.map(
+              (d) => `<button type="button" class="auth-chip" data-demo-user="${esc(d.user)}" data-demo-label="${esc(d.label)}">${esc(d.label)}</button>`,
+            ).join("")}</div>
+            <div class="auth-demo-note">Tap a role to fill the form. Password for demo logins: <code>abf123</code>.<br />Change or delete demo logins in Settings before real use.</div>
+          </div>
+          <div class="auth-foot">Do not share your password · Ask the owner for help</div>
         </div>
       </div>`;
     const form = $("#login-form");
+    const card = $("#auth-card");
+    const userInput = $("[name=username]", form);
+    const passInput = $("#login-password");
+    const pwToggle = $("#toggle-pw");
+    pwToggle.addEventListener("click", () => {
+      const show = passInput.type === "password";
+      passInput.type = show ? "text" : "password";
+      pwToggle.classList.toggle("on", show);
+      pwToggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      pwToggle.title = show ? "Hide password" : "Show password";
+    });
+    $$(".auth-chip", $("#root")).forEach((chip) => {
+      chip.addEventListener("click", () => {
+        $$(".auth-chip").forEach((c) => c.classList.remove("on"));
+        chip.classList.add("on");
+        userInput.value = chip.dataset.demoUser || "";
+        passInput.value = "abf123";
+        const errorBox = $("#login-error");
+        errorBox.style.display = "none";
+        errorBox.classList.remove("show");
+        card.classList.remove("shake");
+        const btn = $("#login-btn");
+        btn.focus();
+        userInput.classList.add("auth-picked");
+        passInput.classList.add("auth-picked");
+        setTimeout(() => {
+          userInput.classList.remove("auth-picked");
+          passInput.classList.remove("auth-picked");
+        }, 650);
+      });
+    });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
       const btn = $("#login-btn");
       const errorBox = $("#login-error");
       errorBox.style.display = "none";
+      errorBox.classList.remove("show");
       btn.disabled = true;
-      btn.textContent = "Signing in...";
+      btn.classList.add("loading");
       try {
         await api("/auth/login", {
           method: "POST",
@@ -372,8 +439,12 @@
       } catch (err) {
         errorBox.textContent = err.message;
         errorBox.style.display = "block";
+        errorBox.classList.add("show");
+        card.classList.remove("shake");
+        void card.offsetWidth;
+        card.classList.add("shake");
         btn.disabled = false;
-        btn.textContent = "Sign In";
+        btn.classList.remove("loading");
       }
     });
   }
@@ -3867,6 +3938,7 @@
           <div class="card-head"><h3 class="card-title">Account Tips</h3></div>
           <ul class="tips">
             <li>The default owner login is <strong>owner</strong> with password <strong>abf123</strong>. Change it now.</li>
+            <li>Demo logins: <strong>reception</strong>, <strong>reception2</strong>, <strong>trainer</strong>, <strong>trainer2</strong>, <strong>member</strong>, <strong>member2</strong>. The password is <strong>abf123</strong>. Change or delete them before real use.</li>
             <li>Give trainers a Trainer account. Give front desk staff a Reception account.</li>
             <li>Link a Member account to a member so they can see their QR pass and plans.</li>
             <li>Every change is written to the audit log below.</li>

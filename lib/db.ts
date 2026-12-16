@@ -455,6 +455,34 @@ async function seed() {
     ]);
   }
 
+  /* demo logins for staff and member roles (delete them in Settings before real use) */
+  const demoPw = process.env.DEMO_PASSWORD || "abf123";
+  const demoAccounts: { username: string; name: string; role: string; memberName?: string }[] = [
+    { username: "reception", name: "Front Desk", role: "reception" },
+    { username: "reception2", name: "Evening Reception", role: "reception" },
+    { username: "trainer", name: "Rahul Deshmukh", role: "trainer" },
+    { username: "trainer2", name: "Sneha Patil", role: "trainer" },
+    { username: "member", name: "Aarav Sharma", role: "member", memberName: "Aarav Sharma" },
+    { username: "member2", name: "Priya Nair", role: "member", memberName: "Priya Nair" },
+  ];
+  for (const acc of demoAccounts) {
+    const exists = await one<{ id: number }>("SELECT id FROM users WHERE lower(username) = ?", [acc.username]);
+    if (exists) continue;
+    let memberId: number | null = null;
+    if (acc.role === "member") {
+      const m = await one<{ id: number }>("SELECT id FROM members WHERE name = ? LIMIT 1", [acc.memberName || ""]);
+      if (!m) continue;
+      memberId = Number(m.id);
+    }
+    await run("INSERT INTO users (username, password_hash, name, role, member_id, active) VALUES (?, ?, ?, ?, ?, 1)", [
+      acc.username,
+      hashPassword(demoPw),
+      acc.name,
+      acc.role,
+      memberId,
+    ]);
+  }
+
   const trainerCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM trainers");
   if (Number(trainerCount?.n ?? 0) === 0) {
     const t1 = await run("INSERT INTO trainers (name, phone, specialty, active) VALUES (?, ?, ?, 1)", [
