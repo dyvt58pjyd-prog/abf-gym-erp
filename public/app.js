@@ -1772,7 +1772,7 @@
       ? ""
       : `${
           canManage ? `<button class="btn btn-ghost" id="wa-expiring" title="Send WhatsApp reminders to members expiring soon">${ic.chat} WhatsApp Reminders</button>` : ""
-        }${canManage ? `<button class="btn btn-ghost" id="email-reminders" title="Email renewal reminders to members expiring soon">${ic.mail} Email Reminders</button>` : ""
+        }${canManage ? `<button class="btn btn-ghost" id="email-reminders" title="Email renewal reminders to members expiring soon">${ic.mail} Email Reminders</button>` : ""}${canManage ? `<button class="btn btn-ghost" id="birthday-wishes" title="Email birthday wishes to members">${ic.mail} Birthday Wishes</button>` : ""
         }<a class="btn btn-ghost" href="/api/members/export/csv" download title="Download the member list as a CSV file">${ic.download} Export CSV</a>${
           canManage ? `<button class="btn btn-primary" id="add-member">${ic.plus} Add Member</button>` : ""
         }`;
@@ -1824,6 +1824,15 @@
       try {
         const r = await api("/reminders/send", { method: "POST", body: { days: 7 } });
         toast(`Sent ${r.sent} of ${r.total} reminder(s).`);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    });
+    const bdayBtn = $("#birthday-wishes");
+    if (bdayBtn) bdayBtn.addEventListener("click", async () => {
+      try {
+        const r = await api("/birthdays/send", { method: "POST" });
+        toast(`Sent ${r.sent} of ${r.total} birthday wish(es).`);
       } catch (e) {
         toast(e.message, "err");
       }
@@ -2322,6 +2331,10 @@
                 </label>
               </div>
               <label class="field"><span>Amount paid now (₹)</span><input class="input" type="number" name="amount_paid" min="0" step="1" placeholder="Leave empty to pay the full plan price" /></label>
+              <div id="upi-qr-box-member" class="empty-mini" style="display:none"></div>
+              <div class="modal-actions" style="justify-content:flex-start">
+                <button type="button" class="btn btn-ghost" id="upi-qr-member-btn">${ic.qr || ic.printer} UPI QR for plan</button>
+              </div>
               <label class="field"><span>Discount code</span><input class="input" name="coupon_code" placeholder="Optional — e.g. ABF10" style="text-transform:uppercase" /></label>
               <p class="cell-sub">If the member pays less than the plan price, the rest is saved as pending due. A valid discount code lowers the plan price first.</p>`
         }
@@ -2343,6 +2356,25 @@
       body,
     });
     const form = $("#member-form", modal);
+    const upiBtnM = $("#upi-qr-member-btn", modal);
+    const upiBoxM = $("#upi-qr-box-member", modal);
+    if (upiBtnM) {
+      upiBtnM.addEventListener("click", async () => {
+        const planSel = $('[name="plan_id"]', form);
+        const plan = (plans || []).find((p) => p.id === Number(planSel.value));
+        let amt = Number($('[name="amount_paid"]', form).value);
+        if (!(amt > 0) && plan) amt = Number(plan.price);
+        if (!(amt > 0)) return toast("Select a plan or enter amount.", "err");
+        const nameInput = $('[name="name"]', form);
+        try {
+          const r = await api(`/upi/qr?amount=${amt}&member=${encodeURIComponent(nameInput ? nameInput.value : "")}`);
+          upiBoxM.style.display = "block";
+          upiBoxM.innerHTML = `<img src="${r.qr}" alt="UPI QR" style="width:200px;height:200px;border-radius:12px" /><div class="muted" style="margin-top:8px;font-size:12px">Scan to pay ${fmtMoney(amt)} to ${esc(r.upi_id)}</div>`;
+        } catch (e) {
+          toast(e.message, "err");
+        }
+      });
+    }
     // live photo capture
     const video = $("#photo-video", modal);
     const canvas = $("#photo-canvas", modal);
@@ -2857,7 +2889,9 @@
           <label class="field"><span>Date *</span><input class="input" type="date" name="date" required value="${todayISO()}" /></label>
           <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional" /></label>
         </div>
+        <div id="upi-qr-box" class="empty-mini" style="display:none"></div>
         <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="upi-qr-btn">${ic.qr || ic.printer} UPI QR</button>
           <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
           <button type="submit" class="btn btn-primary">Save Payment</button>
         </div>
@@ -2873,6 +2907,23 @@
     };
     memberSel.addEventListener("change", fillAmount);
     fillAmount();
+
+    const upiBtn = $("#upi-qr-btn", modal);
+    const upiBox = $("#upi-qr-box", modal);
+    if (upiBtn) {
+      upiBtn.addEventListener("click", async () => {
+        const amt = Number(amountInput.value);
+        if (!(amt > 0)) return toast("Enter an amount first.", "err");
+        const m = members.find((x) => x.id === Number(memberSel.value));
+        try {
+          const r = await api(`/upi/qr?amount=${amt}&member=${encodeURIComponent(m ? m.name : "")}`);
+          upiBox.style.display = "block";
+          upiBox.innerHTML = `<img src="${r.qr}" alt="UPI QR" style="width:220px;height:220px;border-radius:12px" /><div class="muted" style="margin-top:8px;font-size:12px">Scan to pay ${fmtMoney(amt)} to ${esc(r.upi_id)}</div>`;
+        } catch (e) {
+          toast(e.message, "err");
+        }
+      });
+    }
 
     $("[data-cancel]", form).addEventListener("click", closeModal);
     form.addEventListener("submit", async (e) => {
@@ -4725,6 +4776,7 @@
             <label class="field"><span>Phone</span><input class="input" name="phone" value="${esc(gym.phone || "")}" /></label>
             <label class="field"><span>Email</span><input class="input" type="email" name="email" value="${esc(gym.email || "")}" /></label>
           </div>
+          <label class="field"><span>UPI ID (for QR payments)</span><input class="input" name="upi_id" placeholder="yourname@upi" value="${esc(gym.upi_id || "")}" /></label>
           <div class="modal-actions"><button type="submit" class="btn btn-primary">Save Profile</button></div>
         </form>
       </section>
@@ -4832,6 +4884,7 @@
             address: String(fd.get("address") || "").trim(),
             phone: String(fd.get("phone") || "").trim(),
             email: String(fd.get("email") || "").trim(),
+            upi_id: String(fd.get("upi_id") || "").trim(),
           },
         });
         toast("Gym profile saved.");

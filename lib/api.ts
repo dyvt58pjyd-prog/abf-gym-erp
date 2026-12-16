@@ -79,6 +79,7 @@ async function getGymInfo() {
     address: map.address || "",
     phone: map.phone || "",
     email: map.email || "",
+    upi_id: map.upi_id || "",
   };
 }
 
@@ -2846,6 +2847,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
       ["address", String(b.address || "").trim()],
       ["phone", String(b.phone || "").trim()],
       ["email", String(b.email || "").trim()],
+      ["upi_id", String(b.upi_id || "").trim()],
     ];
     for (const [k, v] of entries) {
       await run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [k, v]);
@@ -2920,6 +2922,20 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json({ ok: true }, 201);
   }
 
+  /* =============================== UPI QR ============================= */
+  if (method === "GET" && path === "/upi/qr") {
+    const g = await getGymInfo();
+    if (!g.upi_id) return err("Set a UPI ID in Settings first.");
+    const amount = Number(url.searchParams.get("amount"));
+    if (!(amount > 0)) return err("Enter a valid amount.");
+    const note = String(url.searchParams.get("note") || "").trim().slice(0, 60);
+    const member = String(url.searchParams.get("member") || "").trim().slice(0, 40);
+    const tn = note || (member ? `Payment from ${member}` : "Gym payment");
+    const upiUrl = `upi://pay?pa=${encodeURIComponent(g.upi_id)}&pn=${encodeURIComponent(g.gym_name || "Gym")}&am=${amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(tn)}`;
+    const qr = await QRCode.toDataURL(upiUrl, { width: 260, margin: 1 });
+    return json({ qr, upiUrl, upi_id: g.upi_id, amount, gym_name: g.gym_name });
+  }
+
   /* ============================ REMINDERS ============================== */
   if (method === "POST" && path === "/reminders/send") {
     if (!caps.manage_members) return forbidden();
@@ -2966,6 +2982,46 @@ async function handleInner(req: NextRequest): Promise<Response> {
         ["Days left", String(daysLeft)],
       ]) + `<p class="note">Your membership expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}. Renew now to keep access.</p>`);
       const r = await sendMail({ to: m.email, subject: `${gm.gym_name} membership renewal reminder`, text: `Your membership expires on ${m.expiry_date}.`, html });
+      if (r.ok) sent += 1;
+    }
+    return json({ sent, total: targets.length });
+  }
+
+  /* ============================ BIRTHDAYS ============================== */
+  if (method === "POST" && path === "/birthdays/send") {
+    if (!caps.manage_members) return forbidden();
+    const members = await memberRows();
+    const targets = members.filter((m) => birthdayInDays(m.dob, todayStr()) === 0);
+    const gm = await getGymInfo();
+    let sent = 0;
+    for (const m of targets) {
+      if (!isEmail(m.email)) continue;
+      const html = emailHtml(gm, "Happy Birthday", rowsHtml([
+        ["Member", m.name],
+        ["Plan", m.plan_name || ""],
+      ]) + `<p class="note">Wishing you a very happy birthday from ${escHtml(gm.gym_name)}. Enjoy your special day and keep training strong!</p>`);
+      const r = await sendMail({ to: m.email, subject: `Happy Birthday, ${m.name}!`, text: `Happy birthday ${m.name}!`, html });
+      if (r.ok) sent += 1;
+    }
+    await audit(user, "birthday", `Sent ${sent} birthday wish(es)`);
+    return json({ sent, total: targets.length });
+  }
+  if (method === "GET" && path === "/cron/birthdays") {
+    const auth = req.headers.get("authorization") || "";
+    const secret = url.searchParams.get("secret") || "";
+    const ok = !!process.env.CRON_SECRET && (secret === process.env.CRON_SECRET || auth === `Bearer ${process.env.CRON_SECRET}`);
+    if (!ok) return err("Forbidden.", 403);
+    const members = await memberRows();
+    const targets = members.filter((m) => birthdayInDays(m.dob, todayStr()) === 0);
+    const gm = await getGymInfo();
+    let sent = 0;
+    for (const m of targets) {
+      if (!isEmail(m.email)) continue;
+      const html = emailHtml(gm, "Happy Birthday", rowsHtml([
+        ["Member", m.name],
+        ["Plan", m.plan_name || ""],
+      ]) + `<p class="note">Wishing you a very happy birthday from ${escHtml(gm.gym_name)}. Enjoy your special day and keep training strong!</p>`);
+      const r = await sendMail({ to: m.email, subject: `Happy Birthday, ${m.name}!`, text: `Happy birthday ${m.name}!`, html });
       if (r.ok) sent += 1;
     }
     return json({ sent, total: targets.length });
