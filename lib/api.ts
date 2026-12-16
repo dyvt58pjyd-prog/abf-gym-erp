@@ -94,12 +94,30 @@ async function memberRows(whereSql = "", args: unknown[] = []) {
   const t = todayStr();
   const rows = await all<any>(
     `SELECT m.*, p.name AS plan_name, p.price AS plan_price, p.duration_months AS plan_months,
-       CASE WHEN m.status = 'active' AND m.expiry_date < ? THEN 'expired' ELSE m.status END AS eff_status
+       CASE
+         WHEN m.status = 'frozen' AND COALESCE(m.frozen_until, '') <> '' AND m.frozen_until < ?
+           THEN (CASE WHEN m.expiry_date < ? THEN 'expired' ELSE 'active' END)
+         WHEN m.status = 'active' AND m.expiry_date < ? THEN 'expired'
+         ELSE m.status
+       END AS eff_status
      FROM members m LEFT JOIN plans p ON p.id = m.plan_id
      ${whereSql} ORDER BY m.id DESC`,
-    [t, ...args],
+    [t, t, t, ...args],
   );
   return rows.map((r) => ({ ...r, days_left: daysBetween(t, r.expiry_date) }));
+}
+
+/* Days until the next birthday (0 = today). Returns null when no valid date of birth is saved. */
+function birthdayInDays(dob: unknown, today: string): number | null {
+  const s = String(dob || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [, bm, bd] = s.split("-").map(Number);
+  if (!(bm >= 1 && bm <= 12 && bd >= 1 && bd <= 31)) return null;
+  const [ty] = today.split("-").map(Number);
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  let next = `${ty}-${pad2(bm)}-${pad2(bd)}`;
+  if (next < today) next = `${ty + 1}-${pad2(bm)}-${pad2(bd)}`;
+  return daysBetween(today, next);
 }
 
 const getMember = async (id: number) => (await memberRows("WHERE m.id = ?", [id]))[0];
@@ -184,6 +202,20 @@ async function dashboardGym() {
     duesCount: Number(duesRow?.n ?? 0),
     visitorsToday,
     expiringSoon: expiringSoon.slice(0, 8),
+    birthdays: allMembers
+      .map((m) => ({ m, days: birthdayInDays(m.dob, t) }))
+      .filter((x) => x.days !== null && (x.days as number) <= 14)
+      .sort((a, b) => (a.days as number) - (b.days as number))
+      .slice(0, 8)
+      .map((x) => ({
+        id: x.m.id,
+        name: x.m.name,
+        phone: x.m.phone,
+        dob: x.m.dob,
+        plan_name: x.m.plan_name || "",
+        in_days: x.days as number,
+      })),
+    birthdaysToday: allMembers.filter((m) => birthdayInDays(m.dob, t) === 0).length,
     recentPayments,
     monthly,
     announcements: await activeAnnouncements(),
@@ -219,6 +251,7 @@ async function dashboardMember(user: SessionUser) {
     diets,
     referral_code: `REF-${String(m.id).padStart(4, "0")}`,
     balance: Number(m.balance || 0),
+    feedback: await all<any>("SELECT * FROM feedback WHERE member_id = ? ORDER BY id DESC LIMIT 5", [m.id]),
     announcements: await activeAnnouncements(),
   };
 }
@@ -570,12 +603,12 @@ async function handleInner(req: NextRequest): Promise<Response> {
   if (method === "GET" && path === "/members/export/csv") {
     if (isMember) return forbidden();
     const rows = await memberRows();
-    const cols = ["Name", "Phone", "Email", "Gender", "Plan", "Start date", "Expiry date", "Status", "Referred by", "Notes"];
+    const cols = ["Name", "Phone", "Email", "Gender", "Plan", "Start date", "Expiry date", "Status", "Referred by", "Date of birth", "Notes"];
     const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const csv = [
       cols.join(","),
       ...rows.map((m: any) =>
-        [m.name, m.phone, m.email, m.gender, m.plan_name || "", m.start_date, m.expiry_date, m.eff_status, m.referred_by, m.notes].map(cell).join(","),
+        [m.name, m.phone, m.email, m.gender, m.plan_name || "", m.start_date, m.expiry_date, m.eff_status, m.referred_by, m.dob || "", m.notes].map(cell).join(","),
       ),
     ].join("\n");
     return new Response(csv, {
@@ -620,6 +653,33 @@ async function handleInner(req: NextRequest): Promise<Response> {
     );
   }
 
+  if (method === "GET" && path === "/attendance/export/csv") {
+    if (!caps.manage_attendance && !caps.view_audit) return forbidden();
+    const rows = await all<any>(
+      `SELECT a.*, m.name AS member_name, m.phone AS member_phone
+       FROM attendance a JOIN members m ON m.id = a.member_id ORDER BY a.date DESC, a.id DESC LIMIT 2000`,
+    );
+    return csvResponse(
+      `abf-attendance-${todayStr()}.csv`,
+      ["Date", "Member", "Phone", "Check-in", "Check-out"],
+      rows.map((a) => [a.date, a.member_name, a.member_phone, a.check_in, a.check_out || ""]),
+    );
+  }
+
+  if (method === "GET" && path === "/sales/export/csv") {
+    if (!caps.manage_store && !caps.view_insights) return forbidden();
+    const rows = await all<any>(
+      `SELECT s.*, p.name AS product_name, m.name AS member_name
+       FROM sales s LEFT JOIN products p ON p.id = s.product_id
+       LEFT JOIN members m ON m.id = s.member_id ORDER BY s.date DESC, s.id DESC LIMIT 2000`,
+    );
+    return csvResponse(
+      `abf-store-sales-${todayStr()}.csv`,
+      ["Date", "Product", "Member", "Qty", "Unit price", "Total", "Method"],
+      rows.map((s) => [s.date, s.product_name || "", s.member_name || "Walk-in", s.qty, s.unit_price, s.total, s.method]),
+    );
+  }
+
   if (method === "GET" && path === "/export/backup.json") {
     if (!caps.manage_settings) return forbidden();
     const tables = [
@@ -646,6 +706,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
       "challenge_entries",
       "workout_logs",
       "orders",
+      "feedback",
     ];
     const data: Record<string, unknown> = { exported_at: new Date().toISOString(), gym: await getGymInfo() };
     for (const t of tables) data[t] = await all<any>(`SELECT * FROM ${t}`);
@@ -719,6 +780,10 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const start = isDate(b.start_date) ? b.start_date : todayStr();
     const expiry = addMonths(start, Number(plan.duration_months));
     const height = numOrNull(b.height_cm);
+    const rawDob = String(b.dob || "").trim();
+    if (rawDob && !isDate(rawDob)) return err("Enter a valid date of birth.");
+    const dob = rawDob;
+    if (dob && dob > todayStr()) return err("Date of birth cannot be in the future.");
     const coupon = await applyCoupon(b.coupon_code, Number(plan.price));
     if (coupon.error) return err(coupon.error);
     const finalPrice = Number(plan.price) - coupon.discount;
@@ -730,8 +795,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
       balance = Math.max(0, finalPrice - paid);
     }
     const res = await run(
-      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm, dob)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
       [
         name,
         phone,
@@ -745,6 +810,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
         randomToken(12),
         balance,
         height,
+        dob,
       ],
     );
     if (paid > 0) {
@@ -789,8 +855,16 @@ async function handleInner(req: NextRequest): Promise<Response> {
       }
       const height = b.height_cm !== undefined ? numOrNull(b.height_cm) : member.height_cm;
       if (height !== null && (!(height > 0) || !Number.isFinite(height))) return err("Height must be a number of 1 or more.");
+      let dob = member.dob || "";
+      if (b.dob !== undefined) {
+        if (b.dob === "" || b.dob === null) dob = "";
+        else if (!isDate(b.dob)) return err("Enter a valid date of birth.");
+        else if (b.dob > todayStr()) return err("Date of birth cannot be in the future.");
+        else dob = b.dob;
+      }
+      const frozenUntil = status === "frozen" ? (member.status === "frozen" ? member.frozen_until || "" : "") : "";
       await run(
-        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ? WHERE id = ?`,
+        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ?, dob = ?, frozen_until = ? WHERE id = ?`,
         [
           name,
           phone,
@@ -803,6 +877,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
           b.notes !== undefined ? String(b.notes).trim() : member.notes,
           b.referred_by !== undefined ? String(b.referred_by).trim() : member.referred_by,
           height,
+          dob,
+          frozenUntil,
           id,
         ],
       );
@@ -855,7 +931,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
       b.amount_paid === undefined || b.amount_paid === null || b.amount_paid === "" ? finalPrice : Number(b.amount_paid);
     if (!(paid >= 0) || !Number.isFinite(paid)) return err("Amount paid must be 0 or more.");
     const extraDue = Math.max(0, finalPrice - paid);
-    await run("UPDATE members SET plan_id = ?, start_date = ?, expiry_date = ?, status = 'active', balance = COALESCE(balance, 0) + ? WHERE id = ?", [
+    await run("UPDATE members SET plan_id = ?, start_date = ?, expiry_date = ?, status = 'active', frozen_until = '', balance = COALESCE(balance, 0) + ? WHERE id = ?", [
       plan.id,
       start,
       expiry,
@@ -901,6 +977,37 @@ async function handleInner(req: NextRequest): Promise<Response> {
     await run("UPDATE members SET balance = ? WHERE id = ?", [balance - amount, id]);
     await audit(user, "payment", `Collected balance ₹${amount} from ${member.name} (${invoice})`);
     return json({ ok: true, invoice_no: invoice, balance: balance - amount }, 201);
+  }
+
+  const freezeMatch = path.match(/^\/members\/(\d+)\/freeze$/);
+  if (freezeMatch && method === "POST") {
+    if (!caps.manage_members) return forbidden();
+    const id = Number(freezeMatch[1]);
+    const member = await getMember(id);
+    if (!member) return notFound();
+    if (member.eff_status !== "active") return err("Only active members can be frozen.");
+    const b = await body(req);
+    const days = Number(b.days);
+    if (!Number.isInteger(days) || days < 1 || days > 180) return err("Freeze days must be a whole number from 1 to 180.");
+    const reason = String(b.reason || "").trim().slice(0, 200);
+    const t = todayStr();
+    const until = addDays(t, days);
+    const newExpiry = addDays(member.expiry_date, days);
+    await run("UPDATE members SET status = 'frozen', frozen_until = ?, expiry_date = ? WHERE id = ?", [until, newExpiry, id]);
+    await audit(user, "member", `Froze ${member.name} for ${days} day${days === 1 ? "" : "s"} (until ${until})${reason ? ` · ${reason}` : ""}`);
+    return json(await getMember(id));
+  }
+
+  const unfreezeMatch = path.match(/^\/members\/(\d+)\/unfreeze$/);
+  if (unfreezeMatch && method === "POST") {
+    if (!caps.manage_members) return forbidden();
+    const id = Number(unfreezeMatch[1]);
+    const member = await getMember(id);
+    if (!member) return notFound();
+    if (member.status !== "frozen") return err("This member is not frozen.");
+    await run("UPDATE members SET status = 'active', frozen_until = '' WHERE id = ?", [id]);
+    await audit(user, "member", `Unfroze ${member.name}`);
+    return json(await getMember(id));
   }
 
   /* ============================== PAYMENTS ============================= */
@@ -1481,6 +1588,18 @@ async function handleInner(req: NextRequest): Promise<Response> {
       if (expiring.length > 5) {
         items.push({ kind: "expiring", title: `+${expiring.length - 5} more memberships expiring soon`, sub: "Next 7 days", href: "#/members" });
       }
+      const birthdayToday = members.filter((m) => birthdayInDays(m.dob, t) === 0);
+      for (const m of birthdayToday.slice(0, 5)) {
+        items.push({
+          kind: "birthday",
+          title: `Happy birthday to ${m.name} today`,
+          sub: m.phone ? `Send wishes · ${m.phone}` : "Send wishes",
+          href: "#/members",
+        });
+      }
+      if (birthdayToday.length > 5) {
+        items.push({ kind: "birthday", title: `+${birthdayToday.length - 5} more birthdays today`, sub: "Send wishes", href: "#/members" });
+      }
       const expiredCount = members.filter((m) => m.eff_status === "expired").length;
       if (expiredCount) {
         items.push({
@@ -1556,6 +1675,42 @@ async function handleInner(req: NextRequest): Promise<Response> {
       }
     }
     return json({ items, count: items.length });
+  }
+
+  /* ============================== FEEDBACK ============================ */
+  if (method === "GET" && path === "/feedback") {
+    if (isMember) {
+      const rows = user.member_id
+        ? await all<any>("SELECT * FROM feedback WHERE member_id = ? ORDER BY id DESC LIMIT 20", [user.member_id])
+        : [];
+      return json({ items: rows, avg: 0, count: rows.length });
+    }
+    if (!caps.view_audit && !caps.manage_members) return forbidden();
+    const items = await all<any>(
+      `SELECT f.*, m.name AS member_name FROM feedback f JOIN members m ON m.id = f.member_id
+       ORDER BY f.id DESC LIMIT 100`,
+    );
+    const agg = await one<{ avg: number; n: number }>("SELECT AVG(rating) AS avg, COUNT(*) AS n FROM feedback");
+    return json({ items, avg: Number(agg?.avg ?? 0), count: Number(agg?.n ?? 0) });
+  }
+
+  if (method === "POST" && path === "/feedback") {
+    if (!isMember || !user.member_id) return forbidden();
+    const b = await body(req);
+    const rating = Number(b.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return err("Choose a rating from 1 to 5 stars.");
+    const comment = String(b.comment || "").trim().slice(0, 500);
+    const res = await run("INSERT INTO feedback (member_id, rating, comment) VALUES (?, ?, ?)", [user.member_id, rating, comment]);
+    await audit(user, "feedback", `Submitted ${rating}-star feedback`);
+    return json({ id: res.id }, 201);
+  }
+
+  const feedbackMatch = path.match(/^\/feedback\/(\d+)$/);
+  if (feedbackMatch && method === "DELETE") {
+    if (user.role !== "owner") return forbidden();
+    await run("DELETE FROM feedback WHERE id = ?", [Number(feedbackMatch[1])]);
+    await audit(user, "feedback", `Deleted feedback #${feedbackMatch[1]}`);
+    return json({ ok: true });
   }
 
   /* ============================== EXPENSES ============================ */

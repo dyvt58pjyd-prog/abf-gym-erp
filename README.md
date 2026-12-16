@@ -34,6 +34,11 @@ Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on
 - **WhatsApp reminders:** one-click WhatsApp message link for each member from the Members page.
 - **Referral code:** each member gets a referral code on their dashboard.
 - **BMI:** add height to a member. The body progress window shows BMI from the latest weight.
+- **Birthdays:** add a date of birth to a member in Edit member. The Dashboard shows birthdays in the next 14 days with a one-click WhatsApp wish link. The notification bell shows who has a birthday today.
+- **Freeze membership:** pause a member for 1 to 180 days from the Members page. Check-ins are blocked while frozen. The expiry date moves forward by the same number of days. Unfreeze any time. Frozen members turn active again on their own when the freeze ends.
+- **Member feedback:** members send a 1 to 5 star rating and a comment from their dashboard. Owner, reception and auditor see all feedback and the average rating on Insights. The owner can delete a feedback entry.
+- **WhatsApp reminders list:** the Members page has a WhatsApp Reminders button. It lists all members who are expiring in the next 7 days or already expired, each with a ready WhatsApp message link.
+- **More CSV exports:** download attendance and store sales as CSV from Settings (Data & Backup). The member CSV also includes the date of birth.
 - **Member login:** members see only their own dashboard, QR pass, payments, attendance, plans, challenges, strength log and store orders.
 
 ## Local development

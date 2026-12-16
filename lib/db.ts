@@ -124,6 +124,8 @@ const SCHEMA = [
     notes TEXT DEFAULT '',
     referred_by TEXT DEFAULT '',
     qr_token TEXT NOT NULL DEFAULT '',
+    dob TEXT DEFAULT '',
+    frozen_until TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS payments (
@@ -348,11 +350,20 @@ const SCHEMA = [
     error TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    rating INTEGER NOT NULL DEFAULT 5,
+    comment TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
 ];
 
 const MIGRATIONS = [
   `ALTER TABLE members ADD COLUMN balance REAL NOT NULL DEFAULT 0`,
   `ALTER TABLE members ADD COLUMN height_cm REAL`,
+  `ALTER TABLE members ADD COLUMN dob TEXT DEFAULT ''`,
+  `ALTER TABLE members ADD COLUMN frozen_until TEXT DEFAULT ''`,
 ];
 
 /* ------------------------------- seed ------------------------------- */

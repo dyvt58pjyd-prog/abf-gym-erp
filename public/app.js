@@ -46,6 +46,10 @@
     spark: svg('<path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/>'),
     lock: svg('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>'),
     mail: svg('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/>'),
+    freeze: svg('<path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/><path d="m9 4 3 2 3-2M9 20l3-2 3 2M4 9l2 3-2 3M20 9l-2 3 2 3"/>'),
+    play: svg('<path d="m6 4 14 8-14 8Z"/>'),
+    gift: svg('<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/>'),
+    star: svg('<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1Z"/>'),
   };
 
   const DEMO_LOGINS = [
@@ -141,6 +145,17 @@
     const lastDay = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
     dt.setDate(Math.min(d, lastDay));
     return dateISO(dt);
+  }
+
+  function addDaysISO(dateStr, days) {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    return dateISO(new Date(y, m - 1, d + days));
+  }
+
+  function bdayLabel(dob) {
+    const parts = String(dob || "").split("-").map(Number);
+    if (parts.length < 3 || !parts[1] || !parts[2]) return "";
+    return new Date(2000, parts[1] - 1, parts[2]).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
   }
 
   const GOALS = [
@@ -728,6 +743,22 @@
           .join("")
       : `<div class="empty-mini">No memberships expire in the next 7 days.</div>`;
 
+    const bdayGym = state.gym.gym_name || "the gym";
+    const birthdaysHtml = (d.birthdays || []).length
+      ? `<div class="exp-list">${d.birthdays
+          .map(
+            (m) => `<div class="exp-row">
+              <span class="bday-icon">${ic.gift}</span>
+              <div class="exp-info">
+                <div class="exp-name">${esc(m.name)}</div>
+                <div class="exp-sub">${m.in_days === 0 ? "Birthday today" : m.in_days === 1 ? "Birthday tomorrow" : `Birthday in ${m.in_days} days`} · ${bdayLabel(m.dob)}</div>
+              </div>
+              ${m.phone ? `<a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="${esc(waLink(m.phone, `Happy birthday ${m.name}! Wishing you a fit and healthy year ahead from everyone at ${bdayGym}.`))}">Wish</a>` : ""}
+            </div>`,
+          )
+          .join("")}</div>`
+      : `<div class="empty-mini">No birthdays in the next 14 days. Add a date of birth when you edit a member.</div>`;
+
     const recent = d.recentPayments.length
       ? `<div class="table-wrap"><table class="table">
           <thead><tr><th>Invoice</th><th>Member</th><th>Date</th><th>Method</th><th class="ta-right">Amount</th></tr></thead>
@@ -762,6 +793,11 @@
           <div class="card-head"><h3 class="card-title">Renewals Due</h3><a class="card-link" href="#/members">All members</a></div>
           <div class="exp-list" id="expiring-list">${expiring}</div>
         </div>
+      </section>
+
+      <section class="card" id="birthday-card">
+        <div class="card-head"><h3 class="card-title">Upcoming Birthdays</h3><span class="chip">Next 14 days${d.birthdaysToday ? ` · ${d.birthdaysToday} today` : ""}</span></div>
+        ${birthdaysHtml}
       </section>
 
       ${
@@ -837,6 +873,18 @@
           <button type="button" class="btn btn-ghost btn-sm" id="copy-referral">${ic.clipboard} Copy Code</button>
         </div>
       </section>
+      <section class="card" id="feedback-card">
+        <div class="card-head"><h3 class="card-title">Share Feedback</h3><span class="chip">Rate your gym</span></div>
+        ${(d.feedback || []).length ? `<div class="feedback-list">${d.feedback.map((f) => `<div class="feedback-item"><div><span class="stars">${"★".repeat(Number(f.rating) || 0)}</span><span class="muted"> · ${fmtStamp(f.created_at)}</span></div>${f.comment ? `<div>${esc(f.comment)}</div>` : ""}</div>`).join("")}</div>` : `<p class="muted">Tell us how we are doing. Your feedback goes to the gym owner.</p>`}
+        <form id="feedback-form" class="form">
+          <input type="hidden" name="rating" value="5" />
+          <div class="star-row" role="group" aria-label="Star rating">
+            ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn star-on" data-star="${n}" aria-label="${n} star${n === 1 ? "" : "s"}">${ic.star}</button>`).join("")}
+          </div>
+          <label class="field"><span>Comment (optional)</span><textarea class="input" name="comment" rows="2" maxlength="500" placeholder="What do you like? What can we improve?"></textarea></label>
+          <div class="modal-actions"><button type="submit" class="btn btn-primary">Send Feedback</button></div>
+        </form>
+      </section>
       <section class="card">
         <div class="card-head"><h3 class="card-title">My Recent Payments</h3></div>
         ${recent}
@@ -850,6 +898,33 @@
           toast("Referral code copied.");
         } catch {
           toast(`Your referral code is ${d.referral_code}`, "ok");
+        }
+      });
+    }
+    const starRow = $(".star-row");
+    if (starRow) {
+      const setStars = (n) => {
+        $$(".star-btn", starRow).forEach((b) => b.classList.toggle("star-on", Number(b.dataset.star) <= n));
+        const input = $('#feedback-form input[name="rating"]');
+        if (input) input.value = String(n);
+      };
+      starRow.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-star]");
+        if (btn) setStars(Number(btn.dataset.star));
+      });
+      const fbForm = $("#feedback-form");
+      fbForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(fbForm);
+        try {
+          await api("/feedback", {
+            method: "POST",
+            body: { rating: Number(fd.get("rating")), comment: String(fd.get("comment") || "").trim() },
+          });
+          toast("Thank you for your feedback.");
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
         }
       });
     }
@@ -1328,7 +1403,9 @@
     const canManage = !!state.caps.manage_members;
     const topActions = isMember()
       ? ""
-      : `<a class="btn btn-ghost" href="/api/members/export/csv" download title="Download the member list as a CSV file">${ic.download} Export CSV</a>${
+      : `${
+          canManage ? `<button class="btn btn-ghost" id="wa-expiring" title="Send WhatsApp reminders to members expiring soon">${ic.chat} WhatsApp Reminders</button>` : ""
+        }<a class="btn btn-ghost" href="/api/members/export/csv" download title="Download the member list as a CSV file">${ic.download} Export CSV</a>${
           canManage ? `<button class="btn btn-primary" id="add-member">${ic.plus} Add Member</button>` : ""
         }`;
     setTopbar(isMember() ? "My Profile" : "Members", longDate(), topActions);
@@ -1372,6 +1449,8 @@
     }
     const addBtn = $("#add-member");
     if (addBtn) addBtn.addEventListener("click", () => openMemberModal());
+    const waBtn = $("#wa-expiring");
+    if (waBtn) waBtn.addEventListener("click", () => openWhatsAppDueModal());
     $("#members-table").addEventListener("click", (e) => {
       const pass = e.target.closest("[data-pass]");
       const progress = e.target.closest("[data-progress]");
@@ -1379,10 +1458,18 @@
       const edit = e.target.closest("[data-edit]");
       const del = e.target.closest("[data-del]");
       const email = e.target.closest("[data-email]");
+      const freeze = e.target.closest("[data-freeze]");
+      const unfreeze = e.target.closest("[data-unfreeze]");
       const find = (id) => state.members.find((m) => m.id === Number(id));
       if (pass) {
         const m = find(pass.dataset.pass);
         if (m) openPassModal(m);
+      } else if (freeze) {
+        const m = find(freeze.dataset.freeze);
+        if (m) openFreezeModal(m);
+      } else if (unfreeze) {
+        const m = find(unfreeze.dataset.unfreeze);
+        if (m) openUnfreezeModal(m);
       } else if (email) {
         const m = find(email.dataset.email);
         if (m) {
@@ -1452,6 +1539,12 @@
             state.caps.manage_members && m.email
               ? `<button class="icon-btn" data-email="${m.id}" title="Send email reminder" aria-label="Send email reminder">${ic.mail}</button>`
               : "",
+            state.caps.manage_members && m.eff_status === "active"
+              ? `<button class="icon-btn" data-freeze="${m.id}" title="Freeze membership" aria-label="Freeze membership">${ic.freeze}</button>`
+              : "",
+            state.caps.manage_members && m.status === "frozen"
+              ? `<button class="icon-btn" data-unfreeze="${m.id}" title="Unfreeze membership" aria-label="Unfreeze membership">${ic.play}</button>`
+              : "",
             state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm" data-renew="${m.id}">Renew</button>` : "",
             state.caps.manage_members
               ? `<button class="icon-btn" data-edit="${m.id}" title="Edit member" aria-label="Edit member">${ic.edit}</button><button class="icon-btn danger" data-del="${m.id}" title="Delete member" aria-label="Delete member">${ic.trash}</button>`
@@ -1461,13 +1554,107 @@
             <td><div class="member-cell">${avatar(m.name)}<div><div class="cell-name">${esc(m.name)}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}</div></div></div></td>
             <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>
             <td class="nowrap">${fmtDate(m.start_date)}</td>
-            <td class="nowrap"><div>${fmtDate(m.expiry_date)}</div><div class="cell-sub">${expiryNote(m)}</div></td>
+            <td class="nowrap"><div>${fmtDate(m.expiry_date)}</div><div class="cell-sub">${expiryNote(m)}</div>${m.eff_status === "frozen" && m.frozen_until ? `<div class="cell-sub">Frozen until ${fmtDate(m.frozen_until)}</div>` : ""}</td>
             <td>${memberPill(m)}</td>
             <td class="ta-right"><div class="row-actions">${actions}</div></td>
           </tr>`;
         })
         .join("")}</tbody>
     </table></div>`;
+  }
+
+  function openFreezeModal(member) {
+    const modal = openModal({
+      title: "Freeze Membership",
+      subtitle: `${member.name} · pause membership`,
+      body: `<form id="freeze-form" class="form">
+        <p class="cell-sub">Check-ins are blocked while the membership is frozen. The expiry date moves forward by the same number of days.</p>
+        <div class="form-row">
+          <label class="field"><span>Freeze for (days) *</span><input class="input" type="number" name="days" min="1" max="180" step="1" required value="7" /></label>
+          <label class="field"><span>New expiry date</span><input class="input" type="date" id="freeze-new-expiry" value="${addDaysISO(member.expiry_date, 7)}" disabled /></label>
+        </div>
+        <label class="field"><span>Reason (optional)</span><input class="input" name="reason" maxlength="200" placeholder="e.g. Travel, injury, medical rest" /></label>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Freeze Membership</button></div>
+      </form>`,
+    });
+    const form = $("#freeze-form", modal);
+    const daysEl = form.querySelector('input[name="days"]');
+    const expiryEl = $("#freeze-new-expiry", form);
+    daysEl.addEventListener("input", () => {
+      const n = Math.max(1, Math.min(180, Math.round(Number(daysEl.value) || 0)));
+      expiryEl.value = addDaysISO(member.expiry_date, n || 0);
+    });
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        const res = await api(`/members/${member.id}/freeze`, {
+          method: "POST",
+          body: { days: Number(fd.get("days")), reason: String(fd.get("reason") || "").trim() },
+        });
+        closeModal();
+        toast(`${member.name} is frozen until ${fmtDate(res.frozen_until)}. Expiry is now ${fmtDate(res.expiry_date)}.`);
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
+  function openUnfreezeModal(member) {
+    confirmModal({
+      title: "Unfreeze Membership",
+      subtitle: `${member.name}`,
+      message: `Turn the membership back to <strong>active</strong>? The expiry date stays at <strong>${fmtDate(member.expiry_date)}</strong>.`,
+      confirmLabel: "Unfreeze",
+      onConfirm: async () => {
+        try {
+          await api(`/members/${member.id}/unfreeze`, { method: "POST" });
+          closeModal();
+          toast(`${member.name} is active again.`);
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      },
+    });
+  }
+
+  async function openWhatsAppDueModal() {
+    let members;
+    try {
+      members = await api("/members");
+    } catch (e) {
+      return toast(e.message, "err");
+    }
+    const today = todayISO();
+    const soon = addDaysISO(today, 7);
+    const due = members
+      .filter((m) => (m.eff_status === "active" && m.expiry_date <= soon) || m.eff_status === "expired")
+      .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+    const gymName = state.gym.gym_name || "the gym";
+    const list = due.length
+      ? `<div class="exp-list">${due
+          .map((m) => {
+            const line = m.eff_status === "expired" ? `expired on ${fmtDate(m.expiry_date)}` : `expires on ${fmtDate(m.expiry_date)}`;
+            const msg = `Hello ${m.name}, this is ${gymName}. Your membership ${line}. Please renew at the front desk to keep your access.`;
+            return `<div class="exp-row">
+              ${avatar(m.name)}
+              <div class="exp-info"><div class="exp-name">${esc(m.name)}</div><div class="exp-sub">${esc(m.plan_name || "No plan")} · ${m.eff_status === "expired" ? "Expired" : `${m.days_left} day${m.days_left === 1 ? "" : "s"} left`} · ${fmtDate(m.expiry_date)}</div></div>
+              ${m.phone ? `<a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="${esc(waLink(m.phone, msg))}">${ic.chat} WhatsApp</a>` : `<span class="muted">No phone</span>`}
+            </div>`;
+          })
+          .join("")}</div>`
+      : `<div class="empty-mini">No members are expiring in the next 7 days or already expired.</div>`;
+    openModal({
+      title: "WhatsApp Renewal Reminders",
+      subtitle: `${due.length} member${due.length === 1 ? "" : "s"} to remind · expiring in 7 days or expired`,
+      body: `${list}<div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Close</button></div>`,
+    });
+    const modal = $("#modal-root");
+    const closeBtn = modal.querySelector("[data-cancel]");
+    if (closeBtn) closeBtn.addEventListener("click", closeModal);
   }
 
   async function openPassModal(member) {
@@ -1681,9 +1868,10 @@
               <p class="cell-sub">If the member pays less than the plan price, the rest is saved as pending due. A valid discount code lowers the plan price first.</p>`
         }
         <div class="form-row">
+          <label class="field"><span>Date of birth</span><input class="input" type="date" name="dob" max="${todayISO()}" value="${esc(member?.dob || "")}" /></label>
           <label class="field"><span>Height (cm)</span><input class="input" type="number" name="height_cm" min="50" max="250" step="0.1" placeholder="Optional — used for BMI" value="${member?.height_cm ?? ""}" /></label>
-          <label class="field"><span>Referred by</span><input class="input" name="referred_by" placeholder="Optional — who sent them?" value="${esc(member?.referred_by || "")}" /></label>
         </div>
+        <label class="field"><span>Referred by</span><input class="input" name="referred_by" placeholder="Optional — who sent them?" value="${esc(member?.referred_by || "")}" /></label>
         <label class="field"><span>Notes</span><textarea class="input" name="notes" rows="2" placeholder="Optional notes">${esc(member?.notes || (lead ? `Goal: ${goalLabel(lead.goal)}${lead.notes ? " · " + lead.notes : ""}` : ""))}</textarea></label>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
@@ -1711,6 +1899,7 @@
         notes: String(fd.get("notes") || "").trim(),
         referred_by: String(fd.get("referred_by") || "").trim(),
         height_cm: fd.get("height_cm") === "" ? null : Number(fd.get("height_cm")),
+        dob: String(fd.get("dob") || ""),
       };
       if (isEdit) {
         payload.status = String(fd.get("status") || "active");
@@ -3738,10 +3927,11 @@
   /* =============================== INSIGHTS =========================== */
   async function renderInsights() {
     setTopbar("Insights", longDate(), "");
-    const [d, auditRows, advisor] = await Promise.all([
+    const [d, auditRows, advisor, feedback] = await Promise.all([
       api("/insights"),
       state.caps.view_audit ? api("/audit") : Promise.resolve([]),
       api("/ai/advisor").catch(() => ({ tips: [] })),
+      api("/feedback").catch(() => ({ items: [], avg: 0, count: 0 })),
     ]);
     const advisorHtml = advisor.tips && advisor.tips.length
       ? `<section class="card advisor-card">
@@ -3893,7 +4083,45 @@
         </table></div>
       </section>
 
+      <section class="card" id="feedback-card">
+        <div class="card-head"><h3 class="card-title">Member Feedback</h3><span class="chip">${feedback.count ? `Average ${Number(feedback.avg).toFixed(1)} / 5 · ${feedback.count} review${feedback.count === 1 ? "" : "s"}` : "No reviews yet"}</span></div>
+        ${
+          feedback.items.length
+            ? `<div class="feedback-admin-list">${feedback.items
+                .map(
+                  (f) => `<div class="feedback-item">
+                    <div class="fb-top"><strong>${esc(f.member_name)}</strong> <span class="stars">${"★".repeat(Number(f.rating) || 0)}</span> <span class="muted">· ${fmtStamp(f.created_at)}</span>${state.me && state.me.role === "owner" ? `<button type="button" class="icon-btn danger" data-del-feedback="${f.id}" title="Delete feedback" aria-label="Delete feedback">${ic.trash}</button>` : ""}</div>
+                    ${f.comment ? `<div class="muted">${esc(f.comment)}</div>` : ""}
+                  </div>`,
+                )
+                .join("")}</div>`
+            : `<div class="empty-mini">No feedback yet. Members can send a rating and comment from their dashboard.</div>`
+        }
+      </section>
+
       ${auditHtml}`;
+    const fbCard = $("#feedback-card");
+    if (fbCard) {
+      fbCard.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-del-feedback]");
+        if (!btn) return;
+        confirmModal({
+          title: "Delete Feedback",
+          message: "Delete this feedback? This cannot be undone.",
+          confirmLabel: "Delete Feedback",
+          onConfirm: async () => {
+            try {
+              await api(`/feedback/${btn.dataset.delFeedback}`, { method: "DELETE" });
+              closeModal();
+              toast("Feedback deleted.");
+              await render();
+            } catch (err) {
+              toast(err.message, "err");
+            }
+          },
+        });
+      });
+    }
   }
 
   /* =============================== SETTINGS =========================== */
@@ -4039,6 +4267,8 @@
           <a class="btn btn-ghost" href="/api/payments/export/csv" download>${ic.download} Payments CSV</a>
           <a class="btn btn-ghost" href="/api/expenses/export/csv" download>${ic.download} Expenses CSV</a>
           <a class="btn btn-ghost" href="/api/leads/export/csv" download>${ic.download} Leads CSV</a>
+          <a class="btn btn-ghost" href="/api/attendance/export/csv" download>${ic.download} Attendance CSV</a>
+          <a class="btn btn-ghost" href="/api/sales/export/csv" download>${ic.download} Store Sales CSV</a>
           <a class="btn btn-primary" href="/api/export/backup.json" download>${ic.download} Full Backup (JSON)</a>
         </div>
         <div style="margin-top:16px;max-width:520px">
