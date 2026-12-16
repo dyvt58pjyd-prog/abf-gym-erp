@@ -1,6 +1,6 @@
-# REDLINE — Gym ERP
+# ABF — All Body Fitness
 
-A gym management web app for **Sudarshan Fitness, Khamgaon**. Black and red interface.
+A gym management web app for **ABF (All Body Fitness)**, Khamgaon. Black and red interface.
 Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on your computer and deploys to Vercel.
 
 ## Features
@@ -26,7 +26,7 @@ Node.js is recommended. If `node` does not work on your machine, use the Bun run
 # install
 bun install        # or: npm install
 
-# dev server (uses local SQLite file data/redline.db)
+# dev server (uses local SQLite file data/abf.db)
 bun run dev        # or: npm run dev   -> http://localhost:3000
 
 # production build
@@ -34,9 +34,9 @@ bun run build
 bun run start
 ```
 
-First run creates `data/redline.db` and seeds demo data: 4 plans, 7 members, trainers, classes, products and one announcement.
+First run creates `data/abf.db` and seeds demo data: 4 plans, 7 members, trainers, classes, products and one announcement.
 
-**Default owner login:** username `owner`, password `redline123` (or the value of `OWNER_PASSWORD`). Change it in **Settings → Change My Password** right away.
+**Default owner login:** username `owner`, password `abf123` (or the value of `OWNER_PASSWORD`). Change it in **Settings → Change My Password** right away.
 
 ## Environment variables
 
@@ -44,10 +44,10 @@ Copy `.env.example` to `.env.local` for local work. Never commit `.env*` files.
 
 | Variable | Needed for | Notes |
 | --- | --- | --- |
-| `TURSO_DATABASE_URL` | Production | libSQL URL. Empty in local dev → uses `data/redline.db` |
+| `TURSO_DATABASE_URL` | Production | libSQL URL. Empty in local dev → uses `data/abf.db` |
 | `TURSO_AUTH_TOKEN` | Production | Token for the Turso database |
 | `SESSION_SECRET` | Production | Random string used to sign login cookies: `openssl rand -hex 32` |
-| `OWNER_PASSWORD` | Optional | Password for the seeded `owner` account (default `redline123`) |
+| `OWNER_PASSWORD` | Optional | Password for the seeded `owner` account (default `abf123`) |
 
 ## Deploy to GitHub
 
@@ -69,7 +69,7 @@ Vercel is serverless: it cannot keep a SQLite file on disk, cannot run the old P
 3. In the project, open **Storage → Create Database → Turso** (Marketplace). Create a free database. Vercel adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to the project automatically.
 4. In **Settings → Environment Variables**, add `SESSION_SECRET` (random 32+ byte string) and optionally `OWNER_PASSWORD`.
 5. Click **Deploy** (or **Redeploy**). The first request creates the tables and seeds the owner account and demo data.
-6. Open the site, sign in as `owner`, and change the password in Settings.
+6. Open the site, sign in as `owner` / `abf123`, and change the password in Settings.
 
 Local file database and Turso use the same SQL. No migration step is needed for the first deploy.
 

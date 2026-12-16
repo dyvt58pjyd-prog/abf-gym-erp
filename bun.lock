@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "redline-gym-erp",
+      "name": "abf-gym-erp",
       "dependencies": {
         "@libsql/client": "^0.18.0",
         "next": "^16.5.2",

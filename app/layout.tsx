@@ -1,8 +1,8 @@
 import type { Metadata, Viewport } from "next";
 
 export const metadata: Metadata = {
-  title: "REDLINE — Gym ERP",
-  description: "Gym management: members, plans, payments, attendance, training, store and insights.",
+  title: "ABF — All Body Fitness",
+  description: "ABF (All Body Fitness) gym management: members, plans, payments, attendance, training, store and insights.",
 };
 
 export const viewport: Viewport = {

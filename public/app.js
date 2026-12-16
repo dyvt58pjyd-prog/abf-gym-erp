@@ -1,5 +1,5 @@
 /* ============================================================
-   REDLINE — Gym ERP · front-end app (single page)
+   ABF — All Body Fitness · front-end app (single page)
    ============================================================ */
 (() => {
   "use strict";
@@ -240,7 +240,7 @@
 
   /* ------------------------------ auth -------------------------------- */
   async function showLogin(message = "") {
-    let info = { gym_name: "Sudarshan Fitness", tagline: "" };
+    let info = { gym_name: "All Body Fitness", tagline: "" };
     try {
       const r = await fetch("/api/public/info");
       if (r.ok) info = await r.json();
@@ -253,10 +253,10 @@
           <div class="auth-brand">
             <span class="brand">
               <span class="brand-mark">${ic.dumbbell}</span>
-              <span class="brand-text"><span class="brand-name">RED<span>LINE</span></span><span class="brand-sub">Gym ERP</span></span>
+              <span class="brand-text"><span class="brand-name">ABF</span><span class="brand-sub">All Body Fitness</span></span>
             </span>
           </div>
-          <div class="auth-gym">${esc(info.gym_name || "Sudarshan Fitness")}</div>
+          <div class="auth-gym">${esc(info.gym_name || "All Body Fitness")}</div>
           <div class="auth-sub">${esc(info.tagline || "Staff & member portal")}</div>
           <div class="auth-error" id="login-error" ${message ? 'style="display:block"' : ""}>${esc(message)}</div>
           <form id="login-form" class="form">
@@ -326,7 +326,7 @@
         <aside class="sidebar">
           <a class="brand" href="#/dashboard">
             <span class="brand-mark">${ic.dumbbell}</span>
-            <span class="brand-text"><span class="brand-name">RED<span>LINE</span></span><span class="brand-sub">${esc(state.gym.gym_name || "Gym ERP")}</span></span>
+            <span class="brand-text"><span class="brand-name">ABF</span><span class="brand-sub">All Body Fitness</span></span>
           </a>
           <nav class="nav" id="nav" aria-label="Main"></nav>
           <div class="sidebar-foot">
@@ -2096,7 +2096,7 @@
         <div class="card">
           <div class="card-head"><h3 class="card-title">Account Tips</h3></div>
           <ul class="tips">
-            <li>The default owner login is <strong>owner</strong> with password <strong>redline123</strong>. Change it now.</li>
+            <li>The default owner login is <strong>owner</strong> with password <strong>abf123</strong>. Change it now.</li>
             <li>Give trainers a Trainer account. Give front desk staff a Reception account.</li>
             <li>Link a Member account to a member so they can see their QR pass and plans.</li>
             <li>Every change is written to the audit log below.</li>
@@ -2299,7 +2299,7 @@
   window.addEventListener("hashchange", render);
 
   async function boot() {
-    document.title = `REDLINE · ${state.gym.gym_name || "Gym ERP"}`;
+    document.title = `ABF · ${state.gym.gym_name || "All Body Fitness"}`;
     try {
       const res = await fetch("/api/auth/me");
       if (res.ok) {

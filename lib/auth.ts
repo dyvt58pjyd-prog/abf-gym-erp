@@ -12,7 +12,7 @@ export interface SessionUser {
 }
 
 const SECRET = process.env.SESSION_SECRET || "dev-only-secret-change-me-in-production";
-export const SESSION_COOKIE = "rl_session";
+export const SESSION_COOKIE = "abf_session";
 export const SESSION_DAYS = 7;
 
 const sign = (body: string) => crypto.createHmac("sha256", SECRET).update(body).digest("base64url");

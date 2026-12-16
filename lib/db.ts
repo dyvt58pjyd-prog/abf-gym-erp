@@ -4,24 +4,24 @@ import { createClient, type Client, type InValue } from "@libsql/client";
 import { hashPassword, randomToken } from "./crypto";
 
 declare global {
-  var __redlineClient: Client | undefined;
-  var __redlineReady: Promise<void> | undefined;
+  var __abfClient: Client | undefined;
+  var __abfReady: Promise<void> | undefined;
 }
 
 function client(): Client {
-  if (!globalThis.__redlineClient) {
+  if (!globalThis.__abfClient) {
     const url = process.env.TURSO_DATABASE_URL || "";
     if (url) {
-      globalThis.__redlineClient = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN || undefined });
+      globalThis.__abfClient = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN || undefined });
     } else {
       if (process.env.VERCEL) {
         throw new Error("Database is not set up. Add Turso storage to the Vercel project so TURSO_DATABASE_URL is set.");
       }
       mkdirSync(join(process.cwd(), "data"), { recursive: true });
-      globalThis.__redlineClient = createClient({ url: "file:data/redline.db" });
+      globalThis.__abfClient = createClient({ url: "file:data/abf.db" });
     }
   }
-  return globalThis.__redlineClient;
+  return globalThis.__abfClient;
 }
 
 /* ------------------------------ dates ------------------------------ */
@@ -237,11 +237,11 @@ async function nextInvoiceNo(): Promise<string> {
 
 async function seed() {
   const defaults: Record<string, string> = {
-    gym_name: "Sudarshan Fitness",
+    gym_name: "All Body Fitness",
     tagline: "Khamgaon",
     address: "Khamgaon, Maharashtra",
     phone: "+91 98765 43210",
-    email: "admin@sudarshanfitness.de",
+    email: "admin@allbodyfitness.in",
   };
   for (const [k, v] of Object.entries(defaults)) {
     await run("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", [k, v]);
@@ -249,7 +249,7 @@ async function seed() {
 
   const users = await one<{ n: number }>("SELECT COUNT(*) AS n FROM users");
   if (Number(users?.n ?? 0) === 0) {
-    const pw = hashPassword(process.env.OWNER_PASSWORD || "redline123");
+    const pw = hashPassword(process.env.OWNER_PASSWORD || "abf123");
     await run("INSERT INTO users (username, password_hash, name, role, active) VALUES (?, ?, ?, 'owner', 1)", [
       "owner",
       pw,
@@ -393,11 +393,11 @@ async function init() {
 }
 
 export function initDb(): Promise<void> {
-  if (!globalThis.__redlineReady) {
-    globalThis.__redlineReady = init().catch((e) => {
-      globalThis.__redlineReady = undefined;
+  if (!globalThis.__abfReady) {
+    globalThis.__abfReady = init().catch((e) => {
+      globalThis.__abfReady = undefined;
       throw e;
     });
   }
-  return globalThis.__redlineReady;
+  return globalThis.__abfReady;
 }

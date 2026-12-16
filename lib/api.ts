@@ -57,7 +57,7 @@ async function getGymInfo() {
   const map: Record<string, string> = {};
   for (const r of rows) map[r.key] = r.value;
   return {
-    gym_name: map.gym_name || "Sudarshan Fitness",
+    gym_name: map.gym_name || "All Body Fitness",
     tagline: map.tagline || "",
     address: map.address || "",
     phone: map.phone || "",

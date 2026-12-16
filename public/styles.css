@@ -1,5 +1,5 @@
 /* ============================================================
-   REDLINE — Gym ERP · Black & Red aesthetic
+   ABF — All Body Fitness · Black & Red aesthetic
    ============================================================ */
 
 :root {
@@ -87,7 +87,7 @@ svg { display: block; }
 .brand-text { display: flex; flex-direction: column; }
 .brand-name {
   font-size: 21px; font-weight: 900; font-style: italic;
-  letter-spacing: 0.05em; line-height: 1; color: #fff;
+  letter-spacing: 0.08em; line-height: 1; color: #fff;
 }
 .brand-name span { color: var(--red-bright); }
 .brand-sub {
