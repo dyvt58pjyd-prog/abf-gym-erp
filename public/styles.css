@@ -1059,6 +1059,24 @@ body.is-loading::before { opacity: 1; animation: loadBar 1.1s cubic-bezier(0.2, 
 .auth-forgot { text-align: right; margin-top: 6px; }
 .auth-forgot .link-btn { font-size: 12px; }
 
+/* subtle professional animations */
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slideUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes scaleIn { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+.modal, .auth-card { animation: scaleIn .22s ease-out; }
+.card, .stat-card { animation: slideUp .3s ease-out; }
+.page { animation: fadeIn .25s ease-out; }
+.btn { transition: transform .12s ease, box-shadow .12s ease, background .12s ease; }
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: translateY(0); }
+.avatar { transition: transform .15s ease; }
+.row-hover:hover { background: rgba(37,99,235,.04); }
+
+@media (prefers-reduced-motion: reduce) {
+  .modal, .auth-card, .card, .stat-card, .page { animation: none; }
+  .btn { transition: none; }
+}
+
 /* respect reduced motion */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }

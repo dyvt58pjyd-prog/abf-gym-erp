@@ -432,7 +432,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
       const sent = await sendMail({
         to: toEmail,
         subject: `${gym.gym_name} sign-in code`,
-        text: `Your one-time sign-in code for ${gym.gym_name} is: ${code}\n\nThis code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.\n\n— ${gym.gym_name}`,
+        text: `Your one-time sign-in code for ${gym.gym_name} is: ${code}. It expires in ${OTP_TTL_MIN} minutes.`,
+        html: emailHtml(gym, "Your sign-in code", `<div style="text-align:center;padding:10px 0"><div style="font-size:34px;font-weight:700;letter-spacing:8px;color:#1e3a8a">${escHtml(code)}</div><p class="note" style="text-align:center">This code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.</p></div>`),
       });
       if (!sent.ok) return err(sent.error || "Could not send the email.", 500);
       const masked = toEmail.replace(/^(.{2}).*(@.*)$/, "$1***$2");
@@ -530,7 +531,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
     await run("UPDATE otp_codes SET used = 1 WHERE user_id = ? AND used = 0", [row.id]);
     await run("INSERT INTO otp_codes (user_id, code_hash, expires_at, tries, used) VALUES (?, ?, ?, 0, 0)", [row.id, hashPassword(code), expiresAt]);
     const gym = await getGymInfo();
-    const sent = await sendMail({ to: toEmail, subject: `${gym.gym_name} password reset code`, text: `Your password reset code for ${gym.gym_name} is: ${code}\n\nThis code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.\n\n— ${gym.gym_name}` });
+    const sent = await sendMail({ to: toEmail, subject: `${gym.gym_name} password reset code`, text: `Your password reset code for ${gym.gym_name} is: ${code}. It expires in ${OTP_TTL_MIN} minutes.`, html: emailHtml(gym, "Password reset code", `<div style="text-align:center;padding:10px 0"><div style="font-size:34px;font-weight:700;letter-spacing:8px;color:#1e3a8a">${escHtml(code)}</div><p class="note" style="text-align:center">This code expires in ${OTP_TTL_MIN} minutes. If you did not request this, ignore this email.</p></div>`) });
     if (!sent.ok) return err(sent.error || "Could not send the email.", 500);
     return json({ ok: true, message: "If that account exists, a code was sent." });
   }
@@ -973,9 +974,19 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
     // send welcome letter + receipt by email
     const g = await getGymInfo();
-    const welcomeText = `Welcome to ${g.gym_name}, ${name}!\n\nYour membership details:\n- Plan: ${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})\n- Start date: ${start}\n- Expiry date: ${expiry}\n- Phone: ${phone}\n- Email: ${email}\n${paid > 0 ? `- Amount paid: ₹${paid}\n- Invoice: ${invoiceNo}\n` : ""}${balance > 0 ? `- Pending balance: ₹${balance}\n` : ""}\n${g.phone ? `Contact: ${g.phone}\n` : ""}${g.address ? `Address: ${g.address}\n` : ""}\n— ${g.gym_name}`;
+    const welcomeRows = rowsHtml([
+      ["Member", name],
+      ["Plan", `${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})`],
+      ["Start date", start],
+      ["Expiry date", expiry],
+      ["Phone", phone],
+      ["Email", email],
+      ...(paid > 0 ? [["Amount paid", `₹${paid}`] as [string, string], ["Invoice", invoiceNo] as [string, string]] : []),
+      ...(balance > 0 ? [["Pending balance", `₹${balance}`] as [string, string]] : []),
+    ]);
+    const welcomeHtml = emailHtml(g, "Welcome to the gym", welcomeRows + `<p class="note">We are glad to have you. Keep this email as your membership receipt. Visit the front desk with any questions.</p>`);
     try {
-      await sendMail({ to: email, subject: `Welcome to ${g.gym_name} — ${name}`, text: welcomeText });
+      await sendMail({ to: email, subject: `Welcome to ${g.gym_name} — ${name}`, text: `Welcome to ${g.gym_name}, ${name}!`, html: welcomeHtml });
     } catch { /* do not block */ }
     await audit(user, "member", `Added member ${name} on ${plan.name}${balance > 0 ? ` (balance ₹${balance})` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
     return json(await getMember(res.id), 201);
@@ -1110,11 +1121,16 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const gm = await getGymInfo();
     if (isEmail(member.email)) {
       try {
-        await sendMail({
-          to: member.email,
-          subject: `${gm.gym_name} renewal receipt — ${invoice}`,
-          text: `Hello ${member.name},\n\nYour membership has been renewed.\n\n- Plan: ${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})\n- New expiry: ${expiry}\n- Amount paid: ₹${paid}\n- Invoice: ${invoice}\n${extraDue > 0 ? `- Pending balance: ₹${extraDue}\n` : ""}\n${gm.phone ? `Contact: ${gm.phone}\n` : ""}\n— ${gm.gym_name}`,
-        });
+        const r = rowsHtml([
+          ["Member", member.name],
+          ["Plan", `${plan.name} (${plan.duration_months} month${plan.duration_months === 1 ? "" : "s"})`],
+          ["New expiry", expiry],
+          ["Amount paid", `₹${paid}`],
+          ["Invoice", invoice],
+          ...(extraDue > 0 ? [["Pending balance", `₹${extraDue}`] as [string, string]] : []),
+        ]);
+        const html = emailHtml(gm, "Membership renewal receipt", r + `<p class="note">Thank you for renewing. Keep this email as your receipt.</p>`);
+        await sendMail({ to: member.email, subject: `${gm.gym_name} renewal receipt — ${invoice}`, text: `Renewal receipt ${invoice}`, html });
       } catch { /* ignore */ }
     }
     await audit(user, "member", `Renewed ${member.name} on ${plan.name} (${invoice})${extraDue > 0 ? ` · balance ₹${extraDue}` : ""}${coupon.coupon ? ` · code ${coupon.coupon.code}` : ""}`);
@@ -1217,11 +1233,16 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const gm = await getGymInfo();
     if (isEmail(member.email)) {
       try {
-        await sendMail({
-          to: member.email,
-          subject: `${gm.gym_name} payment receipt — ${invoice}`,
-          text: `Hello ${member.name},\n\nWe received your payment.\n\n- Amount: ₹${amount}\n- Invoice: ${invoice}\n- Date: ${isDate(b.date) ? b.date : todayStr()}\n- Method: ${pickMethod(b.method)}\n${String(b.note || "").trim() ? `- Note: ${String(b.note).trim()}\n` : ""}\n${gm.phone ? `Contact: ${gm.phone}\n` : ""}\n— ${gm.gym_name}`,
-        });
+        const r = rowsHtml([
+          ["Member", member.name],
+          ["Amount", `₹${amount}`],
+          ["Invoice", invoice],
+          ["Date", isDate(b.date) ? b.date : todayStr()],
+          ["Method", pickMethod(b.method)],
+          ...(String(b.note || "").trim() ? [["Note", String(b.note).trim()] as [string, string]] : []),
+        ]);
+        const html = emailHtml(gm, "Payment receipt", r + `<p class="note">Thank you for your payment.</p>`);
+        await sendMail({ to: member.email, subject: `${gm.gym_name} payment receipt — ${invoice}`, text: `Payment receipt ${invoice}`, html });
       } catch { /* ignore */ }
     }
     await audit(user, "payment", `Recorded payment ${invoice} of ₹${amount} from ${member.name}`);
@@ -1687,11 +1708,17 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (member && isEmail(member.email)) {
       const gm = await getGymInfo();
       try {
-        await sendMail({
-          to: member.email,
-          subject: `${gm.gym_name} store receipt — ${prod.name}`,
-          text: `Hello ${member.name},\n\nThank you for your purchase.\n\n- Item: ${prod.name}\n- Qty: ${qty}\n- Unit price: ₹${prod.price}\n- Total: ₹${total}\n- Date: ${isDate(b.date) ? b.date : todayStr()}\n- Method: ${pickMethod(b.method)}\n\n${gm.phone ? `Contact: ${gm.phone}\n` : ""}\n— ${gm.gym_name}`,
-        });
+        const r = rowsHtml([
+          ["Member", member.name],
+          ["Item", prod.name],
+          ["Quantity", String(qty)],
+          ["Unit price", `₹${prod.price}`],
+          ["Total", `₹${total}`],
+          ["Date", isDate(b.date) ? b.date : todayStr()],
+          ["Method", pickMethod(b.method)],
+        ]);
+        const html = emailHtml(gm, "Store purchase receipt", r + `<p class="note">Thank you for your purchase.</p>`);
+        await sendMail({ to: member.email, subject: `${gm.gym_name} store receipt — ${prod.name}`, text: `Store receipt ${prod.name}`, html });
       } catch { /* ignore */ }
     }
     await audit(user, "store", `Sold ${qty} x ${prod.name} for ₹${total}`);
@@ -2511,7 +2538,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
         const r = await sendMail({
           to: m.email,
           subject: `${g.gym_name}: ${title}`,
-          text: `Hello ${m.name},\n\n${text}\n\n— ${g.gym_name}${g.phone ? `\n${g.phone}` : ""}${g.address ? `\n${g.address}` : ""}`,
+          text: `Hello ${m.name}, ${text}`,
+          html: emailHtml(g, title, `<p class="note">Hello ${escHtml(m.name)},</p><p class="note">${escHtml(text).replace(/\n/g, "<br/>")}</p>`),
         });
         if (r.ok) emailed += 1;
         else emailFailed += 1;
@@ -2718,6 +2746,38 @@ async function handleInner(req: NextRequest): Promise<Response> {
   }
 
   return notFound();
+}
+
+function escHtml(s: unknown): string {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+function emailHtml(gym: any, title: string, rowsHtml: string): string {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
+  body{margin:0;padding:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#1f2937;}
+  .wrap{max-width:580px;margin:0 auto;padding:24px 16px;}
+  .card{background:#ffffff;border-radius:14px;box-shadow:0 6px 20px rgba(15,23,42,.08);overflow:hidden;}
+  .head{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;padding:22px 26px;}
+  .head h1{margin:0;font-size:20px;font-weight:700;}
+  .head p{margin:6px 0 0;opacity:.9;font-size:13px;}
+  .body{padding:24px 26px;}
+  .row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #eef2f7;font-size:14px;}
+  .row:last-child{border-bottom:none;}
+  .label{color:#6b7280;}
+  .val{font-weight:600;color:#111827;}
+  .note{margin-top:14px;font-size:13px;color:#4b5563;line-height:1.5;}
+  .foot{padding:16px 26px;background:#f9fafb;color:#6b7280;font-size:12px;line-height:1.5;}
+  </style></head><body><div class="wrap"><div class="card">
+  <div class="head"><h1>${escHtml(gym?.gym_name || "Gym")}</h1><p>${escHtml(title)}</p></div>
+  <div class="body">${rowsHtml}</div>
+  <div class="foot">${escHtml(gym?.address || "")}${gym?.phone ? " · " + escHtml(gym.phone) : ""}<br/>This is an automated message from ${escHtml(gym?.gym_name || "the gym")}. Please do not reply.</div>
+  </div></div></body></html>`;
+}
+function rowsHtml(pairs: [string, string][]): string {
+  return pairs.map(([k, v]) => `<div class="row"><span class="label">${escHtml(k)}</span><span class="val">${escHtml(v)}</span></div>`).join("");
 }
 
 export async function handle(req: NextRequest): Promise<Response> {

@@ -92,10 +92,11 @@ async function logEmail(to: string, subject: string, status: string, error = "")
   }
 }
 
-export async function sendMail(input: { to: string; subject: string; text: string }): Promise<{ ok: boolean; error?: string }> {
+export async function sendMail(input: { to: string; subject: string; text?: string; html?: string }): Promise<{ ok: boolean; error?: string }> {
   const to = String(input.to || "").trim();
   const subject = String(input.subject || "").trim();
   const text = String(input.text || "").trim();
+  const html = String(input.html || "").trim();
   if (!isEmail(to)) return { ok: false, error: "Enter a valid email address." };
   if (!subject) return { ok: false, error: "Subject is required." };
   if (!text) return { ok: false, error: "Message is required." };
@@ -124,7 +125,8 @@ export async function sendMail(input: { to: string; subject: string; text: strin
       from: cfg.from_name ? `"${cfg.from_name.replace(/"/g, "")}" <${cfg.from_email}>` : cfg.from_email,
       to,
       subject,
-      text,
+      text: text || (html ? html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() : ""),
+      html: html || undefined,
     });
     await logEmail(to, subject, "sent");
     return { ok: true };
