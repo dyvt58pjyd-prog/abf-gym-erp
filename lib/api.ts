@@ -99,6 +99,7 @@ async function memberRows(whereSql = "", args: unknown[] = []) {
        fg.name AS family_group_name, COALESCE(l.points, 0) AS loyalty_points,
        (SELECT w.high_risk FROM waivers w WHERE w.member_id = m.id ORDER BY w.id DESC LIMIT 1) AS waiver_high_risk,
        (SELECT w.risk_flags FROM waivers w WHERE w.member_id = m.id ORDER BY w.id DESC LIMIT 1) AS waiver_risk_flags,
+       (SELECT MAX(a.date) FROM attendance a WHERE a.member_id = m.id) AS last_checkin,
        CASE
          WHEN m.status = 'frozen' AND COALESCE(m.frozen_until, '') <> '' AND m.frozen_until < ?
            THEN (CASE WHEN m.expiry_date < ? THEN 'expired' ELSE 'active' END)
@@ -111,7 +112,24 @@ async function memberRows(whereSql = "", args: unknown[] = []) {
      ${whereSql} ORDER BY m.id DESC`,
     [t, t, t, ...args],
   );
-  return rows.map((r) => ({ ...r, days_left: daysBetween(t, r.expiry_date) }));
+  return rows.map((r) => {
+    let score = 100;
+    const lc = String(r.last_checkin || "").trim();
+    if (lc) {
+      const daysSince = daysBetween(lc, t);
+      if (daysSince > 14) score -= 30;
+      else if (daysSince > 7) score -= 15;
+    } else {
+      score -= 20;
+    }
+    if (r.eff_status === "expired") score -= 40;
+    else if (r.eff_status === "frozen") score -= 10;
+    if (r.expiry_date && r.expiry_date <= addDays(t, 7) && r.eff_status === "active") score -= 20;
+    if (Number(r.balance || 0) > 0) score -= 15;
+    if (r.status === "inactive") score -= 20;
+    score = Math.max(0, Math.min(100, score));
+    return { ...r, days_left: daysBetween(t, r.expiry_date), retention_score: score };
+  });
 }
 
 /* Days until the next birthday (0 = today). Returns null when no valid date of birth is saved. */
@@ -194,6 +212,23 @@ async function dashboardGym() {
     if (hit) hit.total = Number(g.total);
   }
 
+  const atRisk = allMembers
+    .filter((m) => Number(m.retention_score) < 50)
+    .sort((a, b) => Number(a.retention_score) - Number(b.retention_score))
+    .slice(0, 8)
+    .map((m) => ({
+      id: m.id,
+      name: m.name,
+      phone: m.phone,
+      plan_name: m.plan_name || "",
+      score: Number(m.retention_score),
+    }));
+
+  const last3 = monthly.slice(-3).map((m) => Number(m.total) || 0);
+  const avg3 = last3.reduce((a, b) => a + b, 0) / Math.max(1, last3.length);
+  const growth = last3.length >= 2 && last3[1] > 0 ? (last3[2] - last3[1]) / last3[1] : 0;
+  const forecastNextMonth = Math.round(avg3 * (1 + growth * 0.5));
+
   const recentPayments = await all<any>(
     `SELECT pay.*, m.name AS member_name FROM payments pay JOIN members m ON m.id = pay.member_id
      ORDER BY pay.date DESC, pay.id DESC LIMIT 6`,
@@ -230,6 +265,8 @@ async function dashboardGym() {
     birthdaysToday: allMembers.filter((m) => birthdayInDays(m.dob, t) === 0).length,
     recentPayments,
     monthly,
+    atRisk,
+    forecastNextMonth,
     announcements: await activeAnnouncements(),
   };
 }

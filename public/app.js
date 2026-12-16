@@ -1123,6 +1123,17 @@
         </div>`).join("")}</div>`
       : `<div class="empty-mini">No high-risk members. All PAR-Q waivers are clear.</div>`;
 
+    const atRiskHtml = (d.atRisk || []).length
+      ? `<div class="exp-list">${(d.atRisk || []).map((m) => `<div class="exp-row">
+          ${avatar(m.name)}
+          <div class="exp-info">
+            <div class="exp-name">${esc(m.name)}</div>
+            <div class="exp-sub">${esc(m.plan_name || "No plan")} · retention ${m.score}/100${m.phone ? " · " + esc(m.phone) : ""}</div>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-member="${m.id}">Open</button>
+        </div>`).join("")}</div>`
+      : `<div class="empty-mini">No at-risk members. Retention looks healthy.</div>`;
+
     const recent = d.recentPayments.length
       ? `<div class="table-wrap"><table class="table">
           <thead><tr><th>Invoice</th><th>Member</th><th>Date</th><th>Method</th><th class="ta-right">Amount</th></tr></thead>
@@ -1146,6 +1157,7 @@
         ${statCard("Revenue This Month", fmtMoney(d.revenueThisMonth), ic.money, `Today: ${fmtMoney(d.revenueToday)}`)}
         ${statCard("Check-Ins Today", d.checkinsToday, ic.clock, `${d.insideNow} inside the gym now`)}
         ${statCard("Expiring Soon", d.expiringSoon.length, ic.calendar, `Memberships ending in <strong>7 days</strong>`)}
+        ${statCard("Forecast Next Month", fmtMoney(d.forecastNextMonth || 0), ic.trend, "AI trend estimate")}
       </section>
 
       <section class="card" id="dash-tiles">
@@ -1178,6 +1190,11 @@
       <section class="card">
         <div class="card-head"><h3 class="card-title">High-Risk Members</h3><span class="chip chip-bad">${(risks || []).length} flagged</span></div>
         ${riskHtml}
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">At-Risk Members</h3><span class="chip">${(d.atRisk || []).length} flagged</span></div>
+        ${atRiskHtml}
       </section>
 
       <section class="card">
