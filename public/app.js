@@ -1957,7 +1957,48 @@
       }
     });
 
+    let resizeTimer;
+    const onResize = () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (state.members) renderMembersTable(state.members);
+      }, 150);
+    };
+    window.addEventListener("resize", onResize);
     await refresh();
+  }
+
+  function memberActionsHtml(m) {
+    return [
+      `<button class="icon-btn" data-pass="${m.id}" title="QR pass" aria-label="QR pass">${ic.qr}</button>`,
+      `<button class="icon-btn" data-progress="${m.id}" title="Body progress" aria-label="Body progress">${ic.activity}</button>`,
+      `<button class="icon-btn" data-loyalty="${m.id}" title="Loyalty points" aria-label="Loyalty points">${ic.star || ic.trophy}</button>`,
+      `<button class="icon-btn" data-badges="${m.id}" title="Badges" aria-label="Badges">${ic.trophy || ic.star}</button>`,
+      `<button class="icon-btn" data-waiver="${m.id}" title="PAR-Q waiver" aria-label="PAR-Q waiver">${ic.clipboard}</button>`,
+      `<button class="icon-btn" data-aicoach="${m.id}" title="AI coach plan" aria-label="AI coach plan">${ic.spark}</button>`,
+      `<button class="icon-btn" data-aimsg="${m.id}" title="AI reminder message" aria-label="AI reminder message">${ic.chat}</button>`,
+      state.caps.manage_members && m.phone
+        ? `<a class="icon-btn" target="_blank" rel="noopener" title="Send WhatsApp reminder" aria-label="Send WhatsApp reminder" href="${esc(
+            waLink(
+              m.phone,
+              `Hello ${m.name}, this is ${state.gym.gym_name || "the gym"}. Your membership ${m.eff_status === "expired" ? "expired" : "expires"} on ${fmtDate(m.expiry_date)}. Please renew at the front desk.`,
+            ),
+          )}">${ic.chat}</a>`
+        : "",
+      state.caps.manage_members && m.email
+        ? `<button class="icon-btn" data-email="${m.id}" title="Send email reminder" aria-label="Send email reminder">${ic.mail}</button>`
+        : "",
+      state.caps.manage_members && m.eff_status === "active"
+        ? `<button class="icon-btn" data-freeze="${m.id}" title="Freeze membership" aria-label="Freeze membership">${ic.freeze}</button>`
+        : "",
+      state.caps.manage_members && m.status === "frozen"
+        ? `<button class="icon-btn" data-unfreeze="${m.id}" title="Unfreeze membership" aria-label="Unfreeze membership">${ic.play}</button>`
+        : "",
+      state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm" data-renew="${m.id}">Renew</button>` : "",
+      state.caps.manage_members
+        ? `<button class="icon-btn" data-edit="${m.id}" title="Edit member" aria-label="Edit member">${ic.edit}</button><button class="icon-btn danger" data-del="${m.id}" title="Delete member" aria-label="Delete member">${ic.trash}</button>`
+        : "",
+    ].join("");
   }
 
   function renderMembersTable(members) {
@@ -1968,40 +2009,32 @@
       if (b) b.addEventListener("click", () => openMemberModal());
       return;
     }
+    const isMobile = window.matchMedia && window.matchMedia("(max-width: 720px)").matches;
+    if (isMobile) {
+      wrap.innerHTML = `<div class="member-cards">${members.map((m) => `
+        <article class="member-card">
+          <div class="member-card-head">
+            ${avatar(m.name, m.photo)}
+            <div class="member-card-title">
+              <div class="cell-name">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad" title="${esc(m.waiver_risk_flags || "")}">⚠ High risk</span>` : ""}</div>
+              <div class="cell-sub">${m.member_code ? `<strong>${esc(m.member_code)}</strong> · ` : ""}${esc(m.phone)}${m.city ? " · " + esc(m.city) : ""}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div>
+            </div>
+            <div>${memberPill(m)}</div>
+          </div>
+          <div class="member-card-meta">
+            <div><span>Plan</span><strong>${m.plan_name ? esc(m.plan_name) + (m.plan_months ? ` (${m.plan_months} mo)` : "") : "—"}</strong>${Number(m.balance) > 0 ? ` <span class="neg">Due ${fmtMoney(m.balance)}</span>` : ""}</div>
+            <div><span>Started</span><strong>${fmtDate(m.start_date)}</strong></div>
+            <div><span>Expires</span><strong>${fmtDate(m.expiry_date)}</strong> <span class="cell-sub">${expiryNote(m)}</span>${m.eff_status === "frozen" && m.frozen_until ? ` <span class="cell-sub">Frozen until ${fmtDate(m.frozen_until)}</span>` : ""}</div>
+          </div>
+          <div class="member-card-actions">${memberActionsHtml(m)}</div>
+        </article>`).join("")}</div>`;
+      return;
+    }
     wrap.innerHTML = `<div class="table-wrap"><table class="table">
       <thead><tr><th>Member</th><th>Plan</th><th>Started</th><th>Expires</th><th>Status</th><th class="ta-right">Actions</th></tr></thead>
       <tbody>${members
         .map((m) => {
-          const actions = [
-            `<button class="icon-btn" data-pass="${m.id}" title="QR pass" aria-label="QR pass">${ic.qr}</button>`,
-            `<button class="icon-btn" data-progress="${m.id}" title="Body progress" aria-label="Body progress">${ic.activity}</button>`,
-            `<button class="icon-btn" data-loyalty="${m.id}" title="Loyalty points" aria-label="Loyalty points">${ic.star || ic.trophy}</button>`,
-            `<button class="icon-btn" data-badges="${m.id}" title="Badges" aria-label="Badges">${ic.trophy || ic.star}</button>`,
-            `<button class="icon-btn" data-waiver="${m.id}" title="PAR-Q waiver" aria-label="PAR-Q waiver">${ic.clipboard}</button>`,
-            `<button class="icon-btn" data-aicoach="${m.id}" title="AI coach plan" aria-label="AI coach plan">${ic.spark}</button>`,
-            `<button class="icon-btn" data-aimsg="${m.id}" title="AI reminder message" aria-label="AI reminder message">${ic.chat}</button>`, 
-            state.caps.manage_members && m.phone
-              ? `<a class="icon-btn" target="_blank" rel="noopener" title="Send WhatsApp reminder" aria-label="Send WhatsApp reminder" href="${esc(
-                  waLink(
-                    m.phone,
-                    `Hello ${m.name}, this is ${state.gym.gym_name || "the gym"}. Your membership ${m.eff_status === "expired" ? "expired" : "expires"} on ${fmtDate(m.expiry_date)}. Please renew at the front desk.`,
-                  ),
-                )}">${ic.chat}</a>`
-              : "",
-            state.caps.manage_members && m.email
-              ? `<button class="icon-btn" data-email="${m.id}" title="Send email reminder" aria-label="Send email reminder">${ic.mail}</button>`
-              : "",
-            state.caps.manage_members && m.eff_status === "active"
-              ? `<button class="icon-btn" data-freeze="${m.id}" title="Freeze membership" aria-label="Freeze membership">${ic.freeze}</button>`
-              : "",
-            state.caps.manage_members && m.status === "frozen"
-              ? `<button class="icon-btn" data-unfreeze="${m.id}" title="Unfreeze membership" aria-label="Unfreeze membership">${ic.play}</button>`
-              : "",
-            state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm" data-renew="${m.id}">Renew</button>` : "",
-            state.caps.manage_members
-              ? `<button class="icon-btn" data-edit="${m.id}" title="Edit member" aria-label="Edit member">${ic.edit}</button><button class="icon-btn danger" data-del="${m.id}" title="Delete member" aria-label="Delete member">${ic.trash}</button>`
-              : "",
-          ].join("");
+          const actions = memberActionsHtml(m);
           return `<tr>
             <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad" title="${esc(m.waiver_risk_flags || "")}">⚠ High risk</span>` : ""}</div><div class="cell-sub">${m.member_code ? `<strong>${esc(m.member_code)}</strong> · ` : ""}${esc(m.phone)}${m.city ? " · " + esc(m.city) : ""}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
             <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>

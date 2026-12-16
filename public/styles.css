@@ -1170,8 +1170,9 @@ button, a, .icon-btn { touch-action: manipulation; }
   .icon-btn { min-width: 40px; min-height: 40px; }
   .btn-sm { min-height: 36px; padding: 6px 10px; }
 
-  .table-wrap { -webkit-overflow-scrolling: touch; border-radius: 10px; }
-  .table { min-width: 640px; font-size: 12.5px; }
+  .table-wrap { overflow-x: visible; border-radius: 10px; }
+  .table { min-width: 0; width: 100%; font-size: 12.5px; table-layout: auto; }
+  .table th, .table td { white-space: normal; word-break: break-word; }
   .table th, .table td { padding: 10px 8px; }
   .table th:first-child, .table td:first-child {
     position: sticky; left: 0; background-color: inherit; z-index: 2;
@@ -1206,3 +1207,20 @@ button, a, .icon-btn { touch-action: manipulation; }
   .empty-state { padding: 24px 12px; }
   .empty-state svg { width: 36px; height: 36px; }
 }
+
+/* ------------------------------ member cards (mobile) ------------------------------ */
+.member-cards { display: grid; gap: 12px; }
+.member-card {
+  background: var(--card, #1a1a20);
+  border: 1px solid var(--line, #2a2a33);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.member-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.member-card-title { flex: 1 1 auto; min-width: 0; }
+.member-card-meta { display: grid; gap: 4px; font-size: 12.5px; margin-bottom: 10px; }
+.member-card-meta > div { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.member-card-meta span:first-child { color: var(--muted, #9ca3af); font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.1em; font-weight: 700; min-width: 56px; }
+.member-card-meta strong { color: var(--text, #f3f4f6); }
+.member-card-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line, #2a2a33); }
+.member-card-actions .icon-btn, .member-card-actions .btn { min-width: 36px; min-height: 36px; }
