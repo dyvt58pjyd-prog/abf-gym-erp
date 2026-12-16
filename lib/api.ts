@@ -1011,8 +1011,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
     const photo = String(b.photo || "").trim();
     const familyGroupId = b.family_group_id ? Number(b.family_group_id) : null;
     const res = await run(
-      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm, dob, photo, family_group_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm, dob, photo, family_group_id, address, area, city, pincode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         name,
         phone,
@@ -1029,6 +1029,10 @@ async function handleInner(req: NextRequest): Promise<Response> {
         dob,
         photo,
         familyGroupId,
+        String(b.address || "").trim(),
+        String(b.area || "").trim(),
+        String(b.city || "").trim(),
+        String(b.pincode || "").trim(),
       ],
     );
     let invoiceNo = "";
@@ -1133,8 +1137,12 @@ async function handleInner(req: NextRequest): Promise<Response> {
       const frozenUntil = status === "frozen" ? (member.status === "frozen" ? member.frozen_until || "" : "") : "";
       const photo = b.photo !== undefined ? String(b.photo).trim() : (member.photo || "");
       const familyGroupId = b.family_group_id !== undefined ? (b.family_group_id ? Number(b.family_group_id) : null) : member.family_group_id;
+      const address = b.address !== undefined ? String(b.address).trim() : (member.address || "");
+      const area = b.area !== undefined ? String(b.area).trim() : (member.area || "");
+      const city = b.city !== undefined ? String(b.city).trim() : (member.city || "");
+      const pincode = b.pincode !== undefined ? String(b.pincode).trim() : (member.pincode || "");
       await run(
-        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ?, dob = ?, frozen_until = ?, photo = ?, family_group_id = ? WHERE id = ?`,
+        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ?, dob = ?, frozen_until = ?, photo = ?, family_group_id = ?, address = ?, area = ?, city = ?, pincode = ? WHERE id = ?`,
         [
           name,
           phone,
@@ -1151,6 +1159,10 @@ async function handleInner(req: NextRequest): Promise<Response> {
           frozenUntil,
           photo,
           familyGroupId,
+          address,
+          area,
+          city,
+          pincode,
           id,
         ],
       );

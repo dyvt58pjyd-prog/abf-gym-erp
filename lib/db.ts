@@ -136,6 +136,10 @@ const SCHEMA = [
     referred_by TEXT DEFAULT '',
     qr_token TEXT NOT NULL DEFAULT '',
     photo TEXT DEFAULT '',
+    address TEXT DEFAULT '',
+    area TEXT DEFAULT '',
+    city TEXT DEFAULT '',
+    pincode TEXT DEFAULT '',
     dob TEXT DEFAULT '',
     frozen_until TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -434,6 +438,10 @@ const MIGRATIONS = [
   `ALTER TABLE members ADD COLUMN frozen_until TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN member_code TEXT`,
   `ALTER TABLE members ADD COLUMN family_group_id INTEGER`,
+  `ALTER TABLE members ADD COLUMN address TEXT DEFAULT ''`,
+  `ALTER TABLE members ADD COLUMN area TEXT DEFAULT ''`,
+  `ALTER TABLE members ADD COLUMN city TEXT DEFAULT ''`,
+  `ALTER TABLE members ADD COLUMN pincode TEXT DEFAULT ''`,
 ];
 
 /* ------------------------------- seed ------------------------------- */

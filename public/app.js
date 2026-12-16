@@ -2003,7 +2003,7 @@
               : "",
           ].join("");
           return `<tr>
-            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad" title="${esc(m.waiver_risk_flags || "")}">⚠ High risk</span>` : ""}</div><div class="cell-sub">${m.member_code ? `<strong>${esc(m.member_code)}</strong> · ` : ""}${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
+            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad" title="${esc(m.waiver_risk_flags || "")}">⚠ High risk</span>` : ""}</div><div class="cell-sub">${m.member_code ? `<strong>${esc(m.member_code)}</strong> · ` : ""}${esc(m.phone)}${m.city ? " · " + esc(m.city) : ""}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
             <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>
             <td class="nowrap">${fmtDate(m.start_date)}</td>
             <td class="nowrap"><div>${fmtDate(m.expiry_date)}</div><div class="cell-sub">${expiryNote(m)}</div>${m.eff_status === "frozen" && m.frozen_until ? `<div class="cell-sub">Frozen until ${fmtDate(m.frozen_until)}</div>` : ""}</td>
@@ -2415,6 +2415,12 @@
             ${families.map((f) => `<option value="${f.id}" ${member?.family_group_id === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
           </select>
         </label>
+        <label class="field"><span>Address</span><input class="input" name="address" placeholder="Street / house no." value="${esc(member?.address || "")}" /></label>
+        <div class="form-row">
+          <label class="field"><span>Area</span><input class="input" name="area" placeholder="Area / locality" value="${esc(member?.area || "")}" /></label>
+          <label class="field"><span>City</span><input class="input" name="city" placeholder="City" value="${esc(member?.city || "")}" /></label>
+          <label class="field"><span>Pincode</span><input class="input" name="pincode" placeholder="Pincode" value="${esc(member?.pincode || "")}" /></label>
+        </div>
         <label class="field"><span>Referred by</span><input class="input" name="referred_by" placeholder="Optional — who sent them?" value="${esc(member?.referred_by || "")}" /></label>
         <label class="field"><span>Notes</span><textarea class="input" name="notes" rows="2" placeholder="Optional notes">${esc(member?.notes || (lead ? `Goal: ${goalLabel(lead.goal)}${lead.notes ? " · " + lead.notes : ""}` : ""))}</textarea></label>
         <div class="modal-actions">
@@ -2514,6 +2520,10 @@
         start_date: String(fd.get("start_date") || ""),
         notes: String(fd.get("notes") || "").trim(),
         referred_by: String(fd.get("referred_by") || "").trim(),
+        address: String(fd.get("address") || "").trim(),
+        area: String(fd.get("area") || "").trim(),
+        city: String(fd.get("city") || "").trim(),
+        pincode: String(fd.get("pincode") || "").trim(),
         family_group_id: Number(fd.get("family_group_id") || 0) || null,
         height_cm: fd.get("height_cm") === "" ? null : Number(fd.get("height_cm")),
         dob: String(fd.get("dob") || ""),
