@@ -53,16 +53,6 @@
     star: svg('<path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8L12 17.8 5.8 21l1.2-6.8-5-4.9 6.9-1Z"/>'),
   };
 
-  const DEMO_LOGINS = [
-    { user: "owner", label: "Owner" },
-    { user: "reception", label: "Reception" },
-    { user: "reception2", label: "Reception 2" },
-    { user: "trainer", label: "Trainer" },
-    { user: "trainer2", label: "Trainer 2" },
-    { user: "member", label: "Member" },
-    { user: "member2", label: "Member 2" },
-  ];
-
   function parseCsv(text) {
     const rows = [];
     let row = [], cell = "", inQ = false;
@@ -475,13 +465,6 @@
             </div>
             <button type="button" class="link-btn" id="forgot-back" style="margin-top:10px">Back to sign in</button>
           </div>
-          <div class="auth-demo">
-            <div class="auth-demo-title">Quick demo logins</div>
-            <div class="auth-demo-chips">${DEMO_LOGINS.map(
-              (d) => `<button type="button" class="auth-chip" data-demo-user="${esc(d.user)}" data-demo-label="${esc(d.label)}">${esc(d.label)}</button>`,
-            ).join("")}</div>
-            <div class="auth-demo-note">Tap a role to fill the form. Password for demo logins: <code>abf123</code>.<br />Change or delete demo logins in Settings before real use.</div>
-          </div>
           <div class="auth-foot">Do not share your password · Ask the owner for help</div>
         </div>
       </div>`;
@@ -502,19 +485,7 @@
       pwToggle.classList.toggle("on", show);
     });
 
-    // demo chips
-    $$(".auth-chip", $("#root")).forEach((chip) => {
-      chip.addEventListener("click", () => {
-        $$(".auth-chip").forEach((c) => c.classList.remove("on"));
-        chip.classList.add("on");
-        loginUsername.value = chip.dataset.demoUser || "";
-        loginPassword.value = "abf123";
-        loginError.style.display = "none";
-        loginError.classList.remove("show");
-        card.classList.remove("shake");
-        loginBtn.focus();
-      });
-    });
+    // demo chips removed
 
     let twofaUsername = "";
     let twofaPassword = "";
