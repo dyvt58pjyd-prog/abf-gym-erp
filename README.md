@@ -20,7 +20,17 @@ Built with Next.js (App Router) and a libSQL/SQLite database. It runs locally on
 - **Store:** products, stock, low-stock warning, sales (member or walk-in), stock auto-reduces.
 - **Insights (owner, auditor):** 12-month revenue, 7-day check-ins, active members by plan, payment methods, top members by revenue, monthly net profit (revenue minus expenses), most-visits leaderboard, top referrers, audit log.
 - **Settings (owner):** gym profile, staff accounts (all roles), announcements, change password, audit log.
-- **Member login:** members see only their own dashboard, QR pass, payments, attendance and plans.
+- **Visitors log (Leads page):** log walk-in visitors, purpose, in/out time and notes. Mark a visitor out when they leave.
+- **Pending dues:** pay a part of the plan price when a member joins or renews. The rest is saved as a balance. Collect the balance from the Payments page.
+- **Challenges & leaderboard:** create monthly challenges with a target and reward (owner, reception, trainer). Members log their own progress. Each challenge has a live leaderboard.
+- **Strength tracker:** log exercise, sets, reps and weight for each member. Shows estimated 1RM personal bests. Members can log their own workouts.
+- **Store order requests:** members see the store catalog and request an order. Staff fulfill the order at the counter; stock and sales update automatically.
+- **AI Business Advisor (Insights):** reads live gym data and shows tips: pending dues, expired and expiring members, inactive members, low stock, due leads, pending orders and revenue trend.
+- **Data & Backup (Settings):** download members, payments, expenses and leads as CSV files, download a full JSON backup, and import members from a CSV file.
+- **WhatsApp reminders:** one-click WhatsApp message link for each member from the Members page.
+- **Referral code:** each member gets a referral code on their dashboard.
+- **BMI:** add height to a member. The body progress window shows BMI from the latest weight.
+- **Member login:** members see only their own dashboard, QR pass, payments, attendance, plans, challenges, strength log and store orders.
 
 ## Local development
 

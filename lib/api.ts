@@ -33,6 +33,20 @@ const METHODS = ["Cash", "UPI", "Card", "Bank"];
 const ROLES: Role[] = ["owner", "reception", "trainer", "member", "store", "auditor"];
 const LEAD_STATUSES = ["new", "contacted", "trial", "joined", "lost"];
 const pickMethod = (m: unknown) => (METHODS.includes(String(m)) ? String(m) : "Cash");
+const fmtInr = (n: number) => "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN");
+const numOrNull = (v: unknown) => (v === "" || v === null || v === undefined ? null : Number(v));
+const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+
+function csvResponse(filename: string, cols: string[], rows: unknown[][]): Response {
+  const csv = [cols.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))].join("\n");
+  return new Response(csv, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+    },
+  });
+}
 
 const isDate = (s: unknown): s is string =>
   typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(new Date(`${s}T00:00:00`).getTime());
@@ -115,6 +129,12 @@ async function dashboardGym() {
     (await one<{ n: number }>("SELECT COUNT(*) AS n FROM attendance WHERE date = ? AND check_out IS NULL", [t]))?.n ?? 0,
   );
   const lowStock = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM products WHERE active = 1 AND stock <= 5"))?.n ?? 0);
+  const duesRow = await one<{ total: number; n: number }>(
+    "SELECT COALESCE(SUM(balance), 0) AS total, COUNT(*) AS n FROM members WHERE balance > 0",
+  );
+  const visitorsToday = Number(
+    (await one<{ n: number }>("SELECT COUNT(*) AS n FROM visitors WHERE visit_date = ?", [t]))?.n ?? 0,
+  );
 
   const now = new Date();
   const monthly: { key: string; label: string; total: number }[] = [];
@@ -148,6 +168,9 @@ async function dashboardGym() {
     checkinsToday,
     insideNow,
     lowStock,
+    duesTotal: Number(duesRow?.total ?? 0),
+    duesCount: Number(duesRow?.n ?? 0),
+    visitorsToday,
     expiringSoon: expiringSoon.slice(0, 8),
     recentPayments,
     monthly,
@@ -182,6 +205,8 @@ async function dashboardMember(user: SessionUser) {
     recentPayments,
     workouts,
     diets,
+    referral_code: `REF-${String(m.id).padStart(4, "0")}`,
+    balance: Number(m.balance || 0),
     announcements: await activeAnnouncements(),
   };
 }
@@ -475,6 +500,126 @@ async function handleInner(req: NextRequest): Promise<Response> {
     });
   }
 
+  if (method === "GET" && path === "/payments/export/csv") {
+    if (isMember) return forbidden();
+    const rows = await all<any>(
+      `SELECT pay.*, m.name AS member_name, m.phone AS member_phone
+       FROM payments pay JOIN members m ON m.id = pay.member_id ORDER BY pay.date DESC, pay.id DESC`,
+    );
+    return csvResponse(
+      `abf-payments-${todayStr()}.csv`,
+      ["Invoice", "Member", "Phone", "Amount", "Method", "Date", "Note"],
+      rows.map((p) => [p.invoice_no, p.member_name, p.member_phone, p.amount, p.method, p.date, p.note]),
+    );
+  }
+
+  if (method === "GET" && path === "/expenses/export/csv") {
+    if (!caps.manage_payments && !caps.view_insights) return forbidden();
+    const rows = await all<any>("SELECT * FROM expenses ORDER BY date DESC, id DESC");
+    return csvResponse(
+      `abf-expenses-${todayStr()}.csv`,
+      ["Date", "Title", "Category", "Amount", "Method", "Note"],
+      rows.map((x) => [x.date, x.title, x.category, x.amount, x.method, x.note]),
+    );
+  }
+
+  if (method === "GET" && path === "/leads/export/csv") {
+    if (!caps.manage_members) return forbidden();
+    const rows = await all<any>("SELECT * FROM leads ORDER BY id DESC");
+    return csvResponse(
+      `abf-leads-${todayStr()}.csv`,
+      ["Name", "Phone", "Goal", "Source", "Status", "Follow-up", "Notes"],
+      rows.map((l) => [l.name, l.phone, l.goal, l.source, l.status, l.follow_up, l.notes]),
+    );
+  }
+
+  if (method === "GET" && path === "/export/backup.json") {
+    if (!caps.manage_settings) return forbidden();
+    const tables = [
+      "settings",
+      "plans",
+      "members",
+      "payments",
+      "attendance",
+      "trainers",
+      "classes",
+      "bookings",
+      "pt_sessions",
+      "workout_plans",
+      "diet_plans",
+      "products",
+      "sales",
+      "announcements",
+      "expenses",
+      "equipment",
+      "progress",
+      "leads",
+      "visitors",
+      "challenges",
+      "challenge_entries",
+      "workout_logs",
+      "orders",
+    ];
+    const data: Record<string, unknown> = { exported_at: new Date().toISOString(), gym: await getGymInfo() };
+    for (const t of tables) data[t] = await all<any>(`SELECT * FROM ${t}`);
+    await audit(user, "backup", "Downloaded full data backup");
+    return new Response(JSON.stringify(data, null, 2), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Disposition": `attachment; filename="abf-backup-${todayStr()}.json"`,
+      },
+    });
+  }
+
+  if (method === "POST" && path === "/members/import") {
+    if (!caps.manage_members) return forbidden();
+    const b = await body(req);
+    const input = Array.isArray(b.rows) ? b.rows : [];
+    if (!input.length) return err("No rows found in the file.");
+    if (input.length > 500) return err("Import up to 500 members at a time.");
+    const plans = await all<any>("SELECT * FROM plans ORDER BY id ASC");
+    if (!plans.length) return err("Add a membership plan first.");
+    let imported = 0;
+    const skipped: string[] = [];
+    for (const raw of input.slice(0, 500)) {
+      const name = String(raw.name || "").trim();
+      const phone = String(raw.phone || "").trim();
+      if (!name || !phone) {
+        skipped.push(`${name || "Row"}: name and phone are required`);
+        continue;
+      }
+      const dup = await one<{ id: number }>("SELECT id FROM members WHERE phone = ?", [phone]);
+      if (dup) {
+        skipped.push(`${name}: phone ${phone} already exists`);
+        continue;
+      }
+      const planName = String(raw.plan || "").trim().toLowerCase();
+      const plan = plans.find((p) => String(p.name).toLowerCase() === planName) || plans[0];
+      const start = isDate(raw.start_date) ? raw.start_date : todayStr();
+      const expiry = addMonths(start, Number(plan.duration_months));
+      await run(
+        `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+        [
+          name,
+          phone,
+          String(raw.email || "").trim(),
+          String(raw.gender || ""),
+          plan.id,
+          start,
+          expiry,
+          String(raw.notes || "").trim(),
+          String(raw.referred_by || "").trim(),
+          randomToken(12),
+        ],
+      );
+      imported += 1;
+    }
+    await audit(user, "member", `Imported ${imported} member${imported === 1 ? "" : "s"} from CSV`);
+    return json({ imported, skipped: skipped.slice(0, 20) }, 201);
+  }
+
   if (method === "POST" && path === "/members") {
     if (!caps.manage_members) return forbidden();
     const b = await body(req);
@@ -486,9 +631,17 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (!plan) return err("Select a valid plan.");
     const start = isDate(b.start_date) ? b.start_date : todayStr();
     const expiry = addMonths(start, Number(plan.duration_months));
+    const height = numOrNull(b.height_cm);
+    let balance = 0;
+    let paid = 0;
+    if (b.record_payment !== false) {
+      paid = b.amount_paid === undefined || b.amount_paid === null || b.amount_paid === "" ? Number(plan.price) : Number(b.amount_paid);
+      if (!(paid >= 0) || !Number.isFinite(paid)) return err("Amount paid must be 0 or more.");
+      balance = Math.max(0, Number(plan.price) - paid);
+    }
     const res = await run(
-      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+      `INSERT INTO members (name, phone, email, gender, plan_id, start_date, expiry_date, status, notes, referred_by, qr_token, balance, height_cm)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
       [
         name,
         phone,
@@ -500,19 +653,21 @@ async function handleInner(req: NextRequest): Promise<Response> {
         String(b.notes || "").trim(),
         String(b.referred_by || "").trim(),
         randomToken(12),
+        balance,
+        height,
       ],
     );
-    if (b.record_payment !== false) {
+    if (paid > 0) {
       await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
         await nextInvoice(),
         res.id,
-        plan.price,
+        paid,
         pickMethod(b.payment_method),
         start,
         `New membership — ${plan.name}`,
       ]);
     }
-    await audit(user, "member", `Added member ${name} on ${plan.name}`);
+    await audit(user, "member", `Added member ${name} on ${plan.name}${balance > 0 ? ` (balance ₹${balance})` : ""}`);
     return json(await getMember(res.id), 201);
   }
 
@@ -541,8 +696,10 @@ async function handleInner(req: NextRequest): Promise<Response> {
       if (plan && (planId !== member.plan_id || start !== member.start_date || !isDate(b.expiry_date))) {
         expiry = addMonths(start, Number(plan.duration_months));
       }
+      const height = b.height_cm !== undefined ? numOrNull(b.height_cm) : member.height_cm;
+      if (height !== null && (!(height > 0) || !Number.isFinite(height))) return err("Height must be a number of 1 or more.");
       await run(
-        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ? WHERE id = ?`,
+        `UPDATE members SET name = ?, phone = ?, email = ?, gender = ?, plan_id = ?, start_date = ?, expiry_date = ?, status = ?, notes = ?, referred_by = ?, height_cm = ? WHERE id = ?`,
         [
           name,
           phone,
@@ -554,6 +711,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
           status,
           b.notes !== undefined ? String(b.notes).trim() : member.notes,
           b.referred_by !== undefined ? String(b.referred_by).trim() : member.referred_by,
+          height,
           id,
         ],
       );
@@ -599,22 +757,55 @@ async function handleInner(req: NextRequest): Promise<Response> {
     else start = t;
     const expiry = addMonths(start, Number(plan.duration_months));
     const invoice = await nextInvoice();
-    await run("UPDATE members SET plan_id = ?, start_date = ?, expiry_date = ?, status = 'active' WHERE id = ?", [
+    const paid =
+      b.amount_paid === undefined || b.amount_paid === null || b.amount_paid === "" ? Number(plan.price) : Number(b.amount_paid);
+    if (!(paid >= 0) || !Number.isFinite(paid)) return err("Amount paid must be 0 or more.");
+    const extraDue = Math.max(0, Number(plan.price) - paid);
+    await run("UPDATE members SET plan_id = ?, start_date = ?, expiry_date = ?, status = 'active', balance = COALESCE(balance, 0) + ? WHERE id = ?", [
       plan.id,
       start,
       expiry,
+      extraDue,
       id,
     ]);
+    if (paid > 0) {
+      await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
+        invoice,
+        id,
+        paid,
+        pickMethod(b.method),
+        t,
+        String(b.note || "").trim() || `Renewal — ${plan.name}`,
+      ]);
+    }
+    await audit(user, "member", `Renewed ${member.name} on ${plan.name} (${invoice})${extraDue > 0 ? ` · balance ₹${extraDue}` : ""}`);
+    return json({ member: await getMember(id), invoice_no: invoice, balance: Number(member.balance || 0) + extraDue });
+  }
+
+  const collectMatch = path.match(/^\/members\/(\d+)\/collect$/);
+  if (collectMatch && method === "POST") {
+    if (!caps.manage_payments) return forbidden();
+    const id = Number(collectMatch[1]);
+    const member = await getMember(id);
+    if (!member) return notFound();
+    const balance = Number(member.balance || 0);
+    if (!(balance > 0)) return err("This member has no pending balance.");
+    const b = await body(req);
+    const amount = Number(b.amount);
+    if (!(amount > 0)) return err("Amount must be more than 0.");
+    if (amount > balance) return err(`Amount cannot be more than the balance of ₹${balance}.`);
+    const invoice = await nextInvoice();
     await run("INSERT INTO payments (invoice_no, member_id, amount, method, date, note) VALUES (?, ?, ?, ?, ?, ?)", [
       invoice,
       id,
-      plan.price,
+      amount,
       pickMethod(b.method),
-      t,
-      String(b.note || "").trim() || `Renewal — ${plan.name}`,
+      isDate(b.date) ? b.date : todayStr(),
+      String(b.note || "").trim() || "Balance collected",
     ]);
-    await audit(user, "member", `Renewed ${member.name} on ${plan.name} (${invoice})`);
-    return json({ member: await getMember(id), invoice_no: invoice });
+    await run("UPDATE members SET balance = ? WHERE id = ?", [balance - amount, id]);
+    await audit(user, "payment", `Collected balance ₹${amount} from ${member.name} (${invoice})`);
+    return json({ ok: true, invoice_no: invoice, balance: balance - amount }, 201);
   }
 
   /* ============================== PAYMENTS ============================= */
@@ -985,7 +1176,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
 
   /* ================================= STORE ============================ */
   if (method === "GET" && path === "/products") {
-    if (isMember) return forbidden();
+    if (isMember) return json(await all<any>("SELECT * FROM products WHERE active = 1 ORDER BY name ASC"));
     return json(await all<any>("SELECT * FROM products ORDER BY name ASC"));
   }
   if (method === "POST" && path === "/products") {
@@ -1336,7 +1527,394 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json({ ok: true });
   }
 
+  /* ============================== VISITORS =========================== */
+  if (method === "GET" && path === "/visitors") {
+    if (isMember) return forbidden();
+    const date = isDate(url.searchParams.get("date")) ? (url.searchParams.get("date") as string) : "";
+    const rows = date
+      ? await all<any>("SELECT * FROM visitors WHERE visit_date = ? ORDER BY id DESC", [date])
+      : await all<any>("SELECT * FROM visitors ORDER BY visit_date DESC, id DESC LIMIT 100");
+    return json(rows);
+  }
+  if (method === "POST" && path === "/visitors") {
+    if (!caps.manage_members) return forbidden();
+    const b = await body(req);
+    const name = String(b.name || "").trim();
+    if (!name) return err("Visitor name is required.");
+    const res = await run(
+      "INSERT INTO visitors (name, phone, purpose, visit_date, in_time, status, notes) VALUES (?, ?, ?, ?, ?, 'in', ?)",
+      [
+        name,
+        String(b.phone || "").trim(),
+        String(b.purpose || "Gym visit").trim(),
+        isDate(b.visit_date) ? b.visit_date : todayStr(),
+        nowTime(),
+        String(b.notes || "").trim(),
+      ],
+    );
+    await audit(user, "visitor", `Logged visitor ${name}`);
+    return json({ id: res.id }, 201);
+  }
+  const visitorMatch = path.match(/^\/visitors\/(\d+)$/);
+  if (visitorMatch) {
+    if (!caps.manage_members) return forbidden();
+    const id = Number(visitorMatch[1]);
+    const row = await one<any>("SELECT * FROM visitors WHERE id = ?", [id]);
+    if (!row) return notFound();
+    if (method === "PUT") {
+      const b = await body(req);
+      const name = b.name !== undefined ? String(b.name).trim() : row.name;
+      if (!name) return err("Visitor name is required.");
+      await run(
+        "UPDATE visitors SET name = ?, phone = ?, purpose = ?, visit_date = ?, follow_up = ?, status = ?, notes = ?, out_time = ? WHERE id = ?",
+        [
+          name,
+          b.phone !== undefined ? String(b.phone).trim() : row.phone,
+          b.purpose !== undefined ? String(b.purpose).trim() : row.purpose,
+          isDate(b.visit_date) ? b.visit_date : row.visit_date,
+          b.follow_up !== undefined ? String(b.follow_up) : row.follow_up,
+          b.status !== undefined ? String(b.status) : row.status,
+          b.notes !== undefined ? String(b.notes).trim() : row.notes,
+          b.status === "out" ? nowTime() : row.out_time,
+          id,
+        ],
+      );
+      return json({ ok: true });
+    }
+    if (method === "DELETE") {
+      await run("DELETE FROM visitors WHERE id = ?", [id]);
+      await audit(user, "visitor", `Deleted visitor ${row.name}`);
+      return json({ ok: true });
+    }
+  }
+  const visitorOut = path.match(/^\/visitors\/(\d+)\/out$/);
+  if (visitorOut && method === "POST") {
+    if (!caps.manage_members) return forbidden();
+    await run("UPDATE visitors SET status = 'out', out_time = ? WHERE id = ?", [nowTime(), Number(visitorOut[1])]);
+    return json({ ok: true });
+  }
+
+  /* ============================= CHALLENGES ========================== */
+  if (method === "GET" && path === "/challenges") {
+    const list = await all<any>("SELECT * FROM challenges ORDER BY active DESC, end_date ASC, id DESC");
+    const entries = await all<any>(
+      `SELECT ce.*, m.name AS member_name FROM challenge_entries ce JOIN members m ON m.id = ce.member_id ORDER BY ce.value DESC, ce.updated_at ASC`,
+    );
+    const t = todayStr();
+    return json(
+      list.map((c) => ({
+        ...c,
+        days_left: daysBetween(t, c.end_date),
+        entries: entries.filter((e) => e.challenge_id === c.id),
+        mine: isMember ? entries.find((e) => e.challenge_id === c.id && e.member_id === user.member_id) || null : null,
+      })),
+    );
+  }
+  if (method === "POST" && path === "/challenges") {
+    if (!caps.manage_training) return forbidden();
+    const b = await body(req);
+    const title = String(b.title || "").trim();
+    if (!title) return err("Challenge title is required.");
+    const metric = String(b.metric || "Check-ins").trim() || "Check-ins";
+    const target = Math.max(0, Math.round(Number(b.target) || 0));
+    const start = isDate(b.start_date) ? b.start_date : todayStr();
+    const end = isDate(b.end_date) ? b.end_date : addDays(start, 30);
+    if (end < start) return err("End date must be on or after the start date.");
+    const res = await run(
+      "INSERT INTO challenges (title, metric, target, start_date, end_date, reward, active) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [title, metric, target, start, end, String(b.reward || "").trim(), b.active === false ? 0 : 1],
+    );
+    await audit(user, "challenge", `Created challenge "${title}"`);
+    return json({ id: res.id }, 201);
+  }
+  const challengeMatch = path.match(/^\/challenges\/(\d+)$/);
+  if (challengeMatch && (method === "PUT" || method === "DELETE")) {
+    if (!caps.manage_training) return forbidden();
+    const id = Number(challengeMatch[1]);
+    const row = await one<any>("SELECT * FROM challenges WHERE id = ?", [id]);
+    if (!row) return notFound();
+    if (method === "DELETE") {
+      await run("DELETE FROM challenges WHERE id = ?", [id]);
+      await audit(user, "challenge", `Deleted challenge "${row.title}"`);
+      return json({ ok: true });
+    }
+    const b = await body(req);
+    const title = b.title !== undefined ? String(b.title).trim() : row.title;
+    if (!title) return err("Challenge title is required.");
+    const start = isDate(b.start_date) ? b.start_date : row.start_date;
+    const end = isDate(b.end_date) ? b.end_date : row.end_date;
+    if (end < start) return err("End date must be on or after the start date.");
+    await run(
+      "UPDATE challenges SET title = ?, metric = ?, target = ?, start_date = ?, end_date = ?, reward = ?, active = ? WHERE id = ?",
+      [
+        title,
+        b.metric !== undefined ? String(b.metric).trim() || row.metric : row.metric,
+        b.target !== undefined ? Math.max(0, Math.round(Number(b.target) || 0)) : row.target,
+        start,
+        end,
+        b.reward !== undefined ? String(b.reward).trim() : row.reward,
+        b.active !== undefined ? (b.active ? 1 : 0) : row.active,
+        id,
+      ],
+    );
+    await audit(user, "challenge", `Updated challenge "${title}"`);
+    return json({ ok: true });
+  }
+  const challengeEntryMatch = path.match(/^\/challenges\/(\d+)\/entries$/);
+  if (challengeEntryMatch && method === "POST") {
+    const cid = Number(challengeEntryMatch[1]);
+    const ch = await one<any>("SELECT * FROM challenges WHERE id = ?", [cid]);
+    if (!ch) return notFound();
+    const b = await body(req);
+    let memberId: number;
+    if (isMember) {
+      if (!user.member_id) return err("Your login is not linked to a member.");
+      memberId = user.member_id;
+    } else {
+      if (!caps.manage_training) return forbidden();
+      const m = await getMember(Number(b.member_id));
+      if (!m) return err("Select a valid member.");
+      memberId = m.id;
+    }
+    const value = Math.round(Number(b.value));
+    if (!(value >= 0) || !Number.isFinite(value)) return err("Progress value must be 0 or more.");
+    await run(
+      `INSERT INTO challenge_entries (challenge_id, member_id, value) VALUES (?, ?, ?)
+       ON CONFLICT(challenge_id, member_id) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
+      [cid, memberId, value],
+    );
+    await audit(user, "challenge", `Updated challenge progress for ${ch.title}: ${value} ${ch.metric}`);
+    return json({ ok: true }, 201);
+  }
+
+  /* ============================ WORKOUT LOGS ========================= */
+  if (method === "GET" && path === "/workout-logs") {
+    let rows = await all<any>(
+      `SELECT w.*, m.name AS member_name FROM workout_logs w JOIN members m ON m.id = w.member_id ORDER BY w.date DESC, w.id DESC LIMIT 200`,
+    );
+    if (isMember) rows = rows.filter((r) => r.member_id === user.member_id);
+    else {
+      const mid = Number(url.searchParams.get("member_id") || 0);
+      if (mid) rows = rows.filter((r) => r.member_id === mid);
+    }
+    return json(rows);
+  }
+  if (method === "POST" && path === "/workout-logs") {
+    const b = await body(req);
+    let memberId: number;
+    if (isMember) {
+      if (!user.member_id) return err("Your login is not linked to a member.");
+      memberId = user.member_id;
+    } else {
+      if (!caps.manage_coaching && !caps.manage_members) return forbidden();
+      const m = await getMember(Number(b.member_id));
+      if (!m) return err("Select a valid member.");
+      memberId = m.id;
+    }
+    const exercise = String(b.exercise || "").trim();
+    if (!exercise) return err("Exercise name is required.");
+    const sets = Math.round(Number(b.sets) || 0);
+    const reps = Math.round(Number(b.reps) || 0);
+    const weight = Number(b.weight) || 0;
+    if (sets < 1 || sets > 50) return err("Sets must be 1 to 50.");
+    if (reps < 1 || reps > 500) return err("Reps must be 1 to 500.");
+    if (!(weight >= 0)) return err("Weight must be 0 or more.");
+    const res = await run(
+      "INSERT INTO workout_logs (member_id, date, exercise, sets, reps, weight, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [memberId, isDate(b.date) ? b.date : todayStr(), exercise, sets, reps, weight, String(b.notes || "").trim()],
+    );
+    await audit(user, "workout", `Logged ${exercise} ${sets}x${reps} @ ${weight}kg`);
+    return json({ id: res.id }, 201);
+  }
+  const logMatch = path.match(/^\/workout-logs\/(\d+)$/);
+  if (logMatch && method === "DELETE") {
+    const row = await one<any>("SELECT * FROM workout_logs WHERE id = ?", [Number(logMatch[1])]);
+    if (!row) return notFound();
+    if (isMember && row.member_id !== user.member_id) return forbidden();
+    if (!isMember && !caps.manage_coaching && !caps.manage_members) return forbidden();
+    await run("DELETE FROM workout_logs WHERE id = ?", [row.id]);
+    return json({ ok: true });
+  }
+
+  /* =============================== ORDERS ============================ */
+  if (method === "GET" && path === "/orders") {
+    let rows = await all<any>(
+      `SELECT o.*, p.name AS product_name, m.name AS member_name, m.phone AS member_phone
+       FROM orders o JOIN products p ON p.id = o.product_id JOIN members m ON m.id = o.member_id
+       ORDER BY o.id DESC LIMIT 100`,
+    );
+    if (isMember) rows = rows.filter((r) => r.member_id === user.member_id);
+    return json(rows);
+  }
+  if (method === "POST" && path === "/orders") {
+    if (!isMember) return forbidden();
+    if (!user.member_id) return err("Your login is not linked to a member.");
+    const b = await body(req);
+    const prod = await one<any>("SELECT * FROM products WHERE id = ? AND active = 1", [Number(b.product_id)]);
+    if (!prod) return err("Select a valid product.");
+    const qty = Number(b.qty);
+    if (!Number.isInteger(qty) || qty < 1) return err("Quantity must be 1 or more.");
+    if (Number(prod.stock) < qty) return err(`Only ${prod.stock} left in stock for ${prod.name}.`);
+    const total = Number(prod.price) * qty;
+    const res = await run("INSERT INTO orders (member_id, product_id, qty, total, status, note) VALUES (?, ?, ?, ?, 'pending', ?)", [
+      user.member_id,
+      prod.id,
+      qty,
+      total,
+      String(b.note || "").trim(),
+    ]);
+    await audit(user, "store", `Order request #${res.id}: ${qty} x ${prod.name}`);
+    return json({ id: res.id, total }, 201);
+  }
+  const orderMatch = path.match(/^\/orders\/(\d+)\/(fulfill|cancel)$/);
+  if (orderMatch && method === "POST") {
+    const id = Number(orderMatch[1]);
+    const action = orderMatch[2];
+    const order = await one<any>("SELECT * FROM orders WHERE id = ?", [id]);
+    if (!order) return notFound();
+    if (action === "cancel") {
+      if (!isMember && !caps.manage_store) return forbidden();
+      if (isMember && order.member_id !== user.member_id) return forbidden();
+      if (order.status !== "pending") return err("Only pending orders can be cancelled.");
+      await run("UPDATE orders SET status = 'cancelled' WHERE id = ?", [id]);
+      return json({ ok: true });
+    }
+    if (!caps.manage_store) return forbidden();
+    if (order.status !== "pending") return err("This order is already closed.");
+    const prod = await one<any>("SELECT * FROM products WHERE id = ?", [order.product_id]);
+    if (!prod) return notFound();
+    if (Number(prod.stock) < Number(order.qty)) return err(`Only ${prod.stock} left in stock for ${prod.name}.`);
+    const b = await body(req);
+    await run(
+      "INSERT INTO sales (product_id, member_id, qty, unit_price, total, method, date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      [prod.id, order.member_id, order.qty, prod.price, order.total, pickMethod(b.method), todayStr()],
+    );
+    await run("UPDATE products SET stock = stock - ? WHERE id = ?", [order.qty, prod.id]);
+    await run("UPDATE orders SET status = 'fulfilled' WHERE id = ?", [id]);
+    await audit(user, "store", `Fulfilled order #${id}: ${order.qty} x ${prod.name}`);
+    return json({ ok: true });
+  }
+
   /* ============================ INSIGHTS ============================== */
+  if (method === "GET" && path === "/ai/advisor") {
+    if (!caps.view_insights) return forbidden();
+    const t = todayStr();
+    const monthKey = t.slice(0, 7);
+    const prev = new Date();
+    prev.setDate(1);
+    prev.setMonth(prev.getMonth() - 1);
+    const prevKey = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+    const sum = async (sql: string, args: unknown[]) => Number((await one<{ total: number }>(sql, args))?.total ?? 0);
+    const revenueNow = await sum("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE substr(date, 1, 7) = ?", [monthKey]);
+    const revenuePrev = await sum("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE substr(date, 1, 7) = ?", [prevKey]);
+    const members = await memberRows();
+    const expired = members.filter((m) => m.eff_status === "expired").length;
+    const expiring7 = members.filter((m) => m.eff_status === "active" && m.expiry_date <= addDays(t, 7)).length;
+    const dueRow = await one<{ total: number; n: number }>(
+      "SELECT COALESCE(SUM(balance), 0) AS total, COUNT(*) AS n FROM members WHERE balance > 0",
+    );
+    const lowStock = await all<any>("SELECT name, stock FROM products WHERE active = 1 AND stock <= 5 ORDER BY stock ASC LIMIT 5");
+    const inactive = Number(
+      (await one<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM members m
+         WHERE m.status = 'active' AND m.expiry_date >= ?
+           AND NOT EXISTS (SELECT 1 FROM attendance a WHERE a.member_id = m.id AND a.date >= ?)`,
+        [t, addDays(t, -14)],
+      ))?.n ?? 0,
+    );
+    const dueLeads = Number(
+      (await one<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM leads WHERE status NOT IN ('joined','lost') AND follow_up <> '' AND follow_up <= ?",
+        [t],
+      ))?.n ?? 0,
+    );
+    const pendingOrders = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM orders WHERE status = 'pending'"))?.n ?? 0);
+    const tips: { tone: "good" | "warn" | "bad" | "info"; title: string; text: string; href: string }[] = [];
+    if (Number(dueRow?.n ?? 0) > 0) {
+      tips.push({
+        tone: "bad",
+        title: `${dueRow?.n} member${Number(dueRow?.n) === 1 ? "" : "s"} owe ${fmtInr(Number(dueRow?.total ?? 0))}`,
+        text: "Collect pending balances to close the revenue gap this month.",
+        href: "#/payments",
+      });
+    }
+    if (expired > 0) {
+      tips.push({
+        tone: "bad",
+        title: `${expired} expired membership${expired === 1 ? "" : "s"}`,
+        text: "Call these members and offer a renewal plan today.",
+        href: "#/members",
+      });
+    }
+    if (expiring7 > 0) {
+      tips.push({
+        tone: "warn",
+        title: `${expiring7} renewal${expiring7 === 1 ? "" : "s"} due within 7 days`,
+        text: "Send a WhatsApp reminder before the expiry date.",
+        href: "#/dashboard",
+      });
+    }
+    if (inactive > 0) {
+      tips.push({
+        tone: "warn",
+        title: `${inactive} active member${inactive === 1 ? "" : "s"} not seen in 14 days`,
+        text: "A friendly call can bring them back before they churn.",
+        href: "#/members",
+      });
+    }
+    if (lowStock.length) {
+      tips.push({
+        tone: "warn",
+        title: `${lowStock.length} product${lowStock.length === 1 ? "" : "s"} low on stock`,
+        text: `${lowStock.map((p) => `${p.name} (${p.stock})`).join(", ")}. Restock soon so sales do not stop.`,
+        href: "#/store",
+      });
+    }
+    if (dueLeads > 0) {
+      tips.push({
+        tone: "info",
+        title: `${dueLeads} lead follow-up${dueLeads === 1 ? "" : "s"} due`,
+        text: "Call them today. New leads convert best within 48 hours.",
+        href: "#/leads",
+      });
+    }
+    if (pendingOrders > 0) {
+      tips.push({
+        tone: "info",
+        title: `${pendingOrders} store order${pendingOrders === 1 ? "" : "s"} waiting`,
+        text: "Pack and fulfill orders at the counter.",
+        href: "#/store",
+      });
+    }
+    if (revenuePrev > 0) {
+      const pct = Math.round(((revenueNow - revenuePrev) / revenuePrev) * 100);
+      if (pct >= 0) {
+        tips.push({
+          tone: "good",
+          title: `Revenue is up ${pct}% vs last month`,
+          text: `${fmtInr(revenueNow)} this month against ${fmtInr(revenuePrev)} last month. Keep the push going.`,
+          href: "#/insights",
+        });
+      } else {
+        tips.push({
+          tone: "warn",
+          title: `Revenue is down ${Math.abs(pct)}% vs last month`,
+          text: `${fmtInr(revenueNow)} this month against ${fmtInr(revenuePrev)} last month. Focus on renewals and leads.`,
+          href: "#/insights",
+        });
+      }
+    }
+    if (!tips.length) {
+      tips.push({
+        tone: "good",
+        title: "Everything looks healthy",
+        text: "No dues, no expiring memberships and stock is fine. Good work.",
+        href: "#/dashboard",
+      });
+    }
+    return json({ tips });
+  }
+
   if (method === "GET" && path === "/insights") {
     if (!caps.view_insights) return forbidden();
     return json(await insightsData());

@@ -40,13 +40,58 @@
     download: svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>'),
     trend: svg('<path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
     phone: svg('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92Z"/>'),
+    trophy: svg('<path d="M6 9H4a2 2 0 0 1-2-2V5h4M18 9h2a2 2 0 0 0 2-2V5h-4"/><path d="M6 5h12v5a6 6 0 0 1-12 0Z"/><path d="M12 16v4M8 20h8"/>'),
+    chat: svg('<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8Z"/>'),
+    box: svg('<path d="M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/>'),
+    spark: svg('<path d="m12 3 1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2Z"/>'),
   };
+
+  function parseCsv(text) {
+    const rows = [];
+    let row = [], cell = "", inQ = false;
+    const s = String(text || "").replace(/^\uFEFF/, "");
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (inQ) {
+        if (ch === '"' && s[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else if (ch === '"') inQ = false;
+        else cell += ch;
+      } else if (ch === '"') inQ = true;
+      else if (ch === ",") {
+        row.push(cell);
+        cell = "";
+      } else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && s[i + 1] === "\n") i++;
+        row.push(cell);
+        if (row.some((c) => c.trim() !== "")) rows.push(row);
+        row = [];
+        cell = "";
+      } else cell += ch;
+    }
+    row.push(cell);
+    if (row.some((c) => c.trim() !== "")) rows.push(row);
+    if (rows.length < 2) return [];
+    const headers = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, "_"));
+    return rows.slice(1).map((r) => {
+      const o = {};
+      headers.forEach((h, i) => (o[h] = (r[i] ?? "").trim()));
+      return o;
+    });
+  }
+
+  function waLink(phone, text) {
+    const digits = String(phone || "").replace(/\D/g, "");
+    const num = digits.length === 10 ? "91" + digits : digits;
+    return `https://wa.me/${num}?text=${encodeURIComponent(text)}`;
+  }
 
   /* ------------------------------ helpers ----------------------------- */
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-  const state = { me: null, caps: {}, gym: {}, members: [], payments: [], plansPage: [], wk: [], dt: [], expenses: [], leads: [], notifications: [] };
+  const state = { me: null, caps: {}, gym: {}, members: [], payments: [], plansPage: [], wk: [], dt: [], expenses: [], leads: [], visitors: [], logs: [], challenges: [], challengeMembers: [], notifications: [] };
 
   const moneyFmt = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
   const fmtMoney = (n) => moneyFmt.format(Number(n) || 0);
@@ -354,8 +399,9 @@
     { id: "payments", label: "Payments", icon: ic.card, roles: ["owner", "reception", "member", "auditor"] },
     { id: "attendance", label: "Attendance", icon: ic.calendarCheck, roles: ["owner", "reception", "trainer", "member"] },
     { id: "training", label: "Training", icon: ic.dumbbell, roles: ["owner", "reception", "trainer"] },
+    { id: "challenges", label: "Challenges", icon: ic.trophy, roles: ["owner", "reception", "trainer", "member"] },
     { id: "coaching", label: "Coaching", memberLabel: "My Plans", icon: ic.clipboard, roles: ["owner", "reception", "trainer", "member"] },
-    { id: "store", label: "Store", icon: ic.cart, roles: ["owner", "reception", "store"] },
+    { id: "store", label: "Store", icon: ic.cart, roles: ["owner", "reception", "store", "member"] },
     { id: "insights", label: "Insights", icon: ic.chart, roles: ["owner", "auditor"] },
     { id: "settings", label: "Settings", icon: ic.settings, roles: ["owner"] },
     { id: "account", label: "Account", icon: ic.user, roles: ["owner", "reception", "trainer", "member", "store", "auditor"] },
@@ -477,6 +523,7 @@
     payments: renderPayments,
     attendance: renderAttendance,
     training: renderTraining,
+    challenges: renderChallenges,
     coaching: renderCoaching,
     store: renderStore,
     insights: renderInsights,
@@ -657,13 +704,38 @@
       <div class="quick-row">
         <a class="btn btn-primary" href="#/members">${ic.qr} My QR Pass</a>
         <a class="btn btn-ghost" href="#/coaching">${ic.clipboard} My Plans</a>
+        <a class="btn btn-ghost" href="#/challenges">${ic.trophy} Challenges</a>
         <a class="btn btn-ghost" href="#/payments">${ic.card} My Payments</a>
       </div>
+      ${
+        d.balance > 0
+          ? `<div class="alert-strip"><span class="pill pill-expired">Pending due</span> You have a pending balance of <strong>${fmtMoney(d.balance)}</strong>. Please pay at the front desk.</div>`
+          : ""
+      }
+      <section class="card referral-card">
+        <div class="card-head"><h3 class="card-title">Refer a Friend</h3><span class="chip">Earn rewards</span></div>
+        <p class="muted">Share your code. When a friend joins, tell the front desk your code so you get your reward.</p>
+        <div class="referral-code-row">
+          <span class="referral-code">${esc(d.referral_code || "—")}</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="copy-referral">${ic.clipboard} Copy Code</button>
+        </div>
+      </section>
       <section class="card">
         <div class="card-head"><h3 class="card-title">My Recent Payments</h3></div>
         ${recent}
       </section>
       ${announcementList(d.announcements)}`;
+    const copyBtn = $("#copy-referral");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(d.referral_code || "");
+          toast("Referral code copied.");
+        } catch {
+          toast(`Your referral code is ${d.referral_code}`, "ok");
+        }
+      });
+    }
   }
 
   /* =============================== LEADS ============================== */
@@ -678,9 +750,14 @@
 
   async function renderLeads() {
     const canManage = !!state.caps.manage_members;
-    setTopbar("Leads", longDate(), canManage ? `<button class="btn btn-primary" id="add-lead">${ic.plus} Add Lead</button>` : "");
-    const rows = await api("/leads");
+    setTopbar(
+      "Leads",
+      longDate(),
+      canManage ? `<button class="btn btn-ghost" id="add-visitor">${ic.plus} Log Visitor</button><button class="btn btn-primary" id="add-lead">${ic.plus} Add Lead</button>` : "",
+    );
+    const [rows, visitors] = await Promise.all([api("/leads"), api("/visitors")]);
     state.leads = rows;
+    state.visitors = visitors;
     const t = todayISO();
     const open = rows.filter((l) => l.status !== "joined" && l.status !== "lost");
     const counts = {
@@ -727,6 +804,24 @@
         </table></div>`
       : `<div class="empty-state">${ic.target}<h3>No leads here</h3><p>Add an enquiry when someone asks about the gym. Follow up, then convert them to a member.</p>${canManage ? `<button class="btn btn-primary" id="empty-add-lead">${ic.plus} Add Lead</button>` : ""}</div>`;
 
+    const visitorRows = visitors.length
+      ? visitors
+          .slice(0, 12)
+          .map(
+            (v) => `<tr>
+              <td><div class="member-cell">${avatar(v.name)}<div><div class="cell-name">${esc(v.name)}</div><div class="cell-sub">${esc(v.phone || "No phone")}</div></div></div></td>
+              <td>${esc(v.purpose || "—")}</td>
+              <td class="nowrap">${fmtDate(v.visit_date)} <span class="muted">${esc(v.in_time || "")}${v.out_time ? " – " + esc(v.out_time) : ""}</span></td>
+              <td>${v.status === "in" ? pill("active", "In gym") : pill("inactive", "Left")}</td>
+              <td class="ta-right"><div class="row-actions">
+                ${v.status === "in" ? `<button class="btn btn-ghost btn-sm" data-visitor-out="${v.id}">Mark out</button>` : ""}
+                ${canManage ? `<button class="icon-btn danger" data-del-visitor="${v.id}" title="Delete visitor" aria-label="Delete visitor">${ic.trash}</button>` : ""}
+              </div></td>
+            </tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="5"><div class="empty-mini">No visitors logged yet.</div></td></tr>`;
+
     $("#page").innerHTML = `
       <section class="stats-grid">
         ${statCard("New Enquiries", counts.new, ic.bell, "Waiting for a first call")}
@@ -740,10 +835,46 @@
           <div class="toolbar-info"><strong>${rows.length}</strong> lead${rows.length === 1 ? "" : "s"}</div>
         </div>
         <div id="leads-table">${tableHtml}</div>
+      </section>
+      <section class="card" id="visitors-card">
+        <div class="card-head"><h3 class="card-title">Visitor Log</h3><span class="chip">${visitors.filter((v) => v.status === "in").length} inside now</span></div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Visitor</th><th>Purpose</th><th>Visit</th><th>Status</th><th class="ta-right">Actions</th></tr></thead>
+          <tbody>${visitorRows}</tbody>
+        </table></div>
       </section>`;
 
     const addBtn = $("#add-lead");
     if (addBtn) addBtn.addEventListener("click", () => openLeadModal());
+    const addVisitorBtn = $("#add-visitor");
+    if (addVisitorBtn) addVisitorBtn.addEventListener("click", openVisitorModal);
+    $("#visitors-card").addEventListener("click", async (e) => {
+      const out = e.target.closest("[data-visitor-out]");
+      const del = e.target.closest("[data-del-visitor]");
+      try {
+        if (out) {
+          await api(`/visitors/${out.dataset.visitorOut}/out`, { method: "POST" });
+          toast("Visitor marked out.");
+          await render();
+        } else if (del) {
+          const v = visitors.find((x) => x.id === Number(del.dataset.delVisitor));
+          if (!v) return;
+          confirmModal({
+            title: "Delete Visitor",
+            message: `Delete visitor entry <strong>${esc(v.name)}</strong>?`,
+            confirmLabel: "Delete Visitor",
+            onConfirm: async () => {
+              await api(`/visitors/${v.id}`, { method: "DELETE" });
+              closeModal();
+              toast("Visitor deleted.");
+              await render();
+            },
+          });
+        }
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
     const findLead = (id) => rows.find((l) => l.id === Number(id));
     $("#leads-card").addEventListener("click", (e) => {
       const f = e.target.closest("[data-lead-filter]");
@@ -778,6 +909,50 @@
         }
       } else if (e.target.closest("#empty-add-lead")) {
         openLeadModal();
+      }
+    });
+  }
+
+  function openVisitorModal() {
+    const modal = openModal({
+      title: "Log Visitor",
+      subtitle: "Walk-in visitor at the gym",
+      body: `<form id="visitor-form" class="form">
+        <div class="form-row">
+          <label class="field"><span>Name *</span><input class="input" name="name" required placeholder="e.g. Kiran Pawar" /></label>
+          <label class="field"><span>Phone</span><input class="input" name="phone" placeholder="Optional" /></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Purpose</span>
+            <select class="input select" name="purpose">${["Gym visit", "Trial workout", "Enquiry", "Meeting", "Other"].map((p) => `<option>${p}</option>`).join("")}</select>
+          </label>
+          <label class="field"><span>Date *</span><input class="input" type="date" name="visit_date" required value="${todayISO()}" /></label>
+        </div>
+        <label class="field"><span>Notes</span><input class="input" name="notes" placeholder="Optional" /></label>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${ic.plus} Log Visitor</button></div>
+      </form>`,
+    });
+    const form = $("#visitor-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api("/visitors", {
+          method: "POST",
+          body: {
+            name: String(fd.get("name") || "").trim(),
+            phone: String(fd.get("phone") || "").trim(),
+            purpose: String(fd.get("purpose") || "Gym visit"),
+            visit_date: String(fd.get("visit_date") || ""),
+            notes: String(fd.get("notes") || "").trim(),
+          },
+        });
+        closeModal();
+        toast("Visitor logged.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
       }
     });
   }
@@ -1042,6 +1217,14 @@
           const actions = [
             `<button class="icon-btn" data-pass="${m.id}" title="QR pass" aria-label="QR pass">${ic.qr}</button>`,
             `<button class="icon-btn" data-progress="${m.id}" title="Body progress" aria-label="Body progress">${ic.activity}</button>`,
+            state.caps.manage_members && m.phone
+              ? `<a class="icon-btn" target="_blank" rel="noopener" title="Send WhatsApp reminder" aria-label="Send WhatsApp reminder" href="${esc(
+                  waLink(
+                    m.phone,
+                    `Hello ${m.name}, this is ${state.gym.gym_name || "the gym"}. Your membership ${m.eff_status === "expired" ? "expired" : "expires"} on ${fmtDate(m.expiry_date)}. Please renew at the front desk.`,
+                  ),
+                )}">${ic.chat}</a>`
+              : "",
             state.caps.manage_payments ? `<button class="btn btn-ghost btn-sm" data-renew="${m.id}">Renew</button>` : "",
             state.caps.manage_members
               ? `<button class="icon-btn" data-edit="${m.id}" title="Edit member" aria-label="Edit member">${ic.edit}</button><button class="icon-btn danger" data-del="${m.id}" title="Delete member" aria-label="Delete member">${ic.trash}</button>`
@@ -1049,7 +1232,7 @@
           ].join("");
           return `<tr>
             <td><div class="member-cell">${avatar(m.name)}<div><div class="cell-name">${esc(m.name)}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}</div></div></div></td>
-            <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}</td>
+            <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>
             <td class="nowrap">${fmtDate(m.start_date)}</td>
             <td class="nowrap"><div>${fmtDate(m.expiry_date)}</div><div class="cell-sub">${expiryNote(m)}</div></td>
             <td>${memberPill(m)}</td>
@@ -1160,10 +1343,19 @@
       </div>`;
       break;
     }
+    const latestWeight = rows.find((r) => r.weight != null)?.weight;
+    const heightCm = Number(member.height_cm || 0);
+    const bmi = latestWeight && heightCm > 0 ? Number(latestWeight) / Math.pow(heightCm / 100, 2) : null;
+    const bmiLabel = bmi ? (bmi < 18.5 ? "Underweight" : bmi < 25 ? "Normal" : bmi < 30 ? "Overweight" : "Obese") : "";
+    const bmiHtml = bmi
+      ? `<div class="bmi-strip"><strong>BMI ${bmi.toFixed(1)}</strong> · ${bmiLabel} <span class="muted">(height ${esc(heightCm)} cm · weight ${esc(latestWeight)} kg)</span></div>`
+      : member.height_cm
+        ? `<div class="bmi-strip muted">Add a weight entry to see BMI.</div>`
+        : `<div class="bmi-strip muted">Tip: add height in “Edit member” to see BMI here.</div>`;
     const modal = openModal({
       title: "Body Progress",
       subtitle: `${member.name} · measurements history`,
-      body: `${chartHtml}<div class="progress-list">${list}</div>${formHtml}`,
+      body: `${bmiHtml}${chartHtml}<div class="progress-list">${list}</div>${formHtml}`,
     });
     const formEl = $("#progress-form", modal);
     if (formEl) {
@@ -1256,9 +1448,14 @@
                 <label class="field"><span>Payment method</span>
                   <select class="input select" name="payment_method">${["Cash", "UPI", "Card", "Bank"].map((m) => `<option>${m}</option>`).join("")}</select>
                 </label>
-              </div>`
+              </div>
+              <label class="field"><span>Amount paid now (₹)</span><input class="input" type="number" name="amount_paid" min="0" step="1" placeholder="Leave empty to pay the full plan price" /></label>
+              <p class="cell-sub">If the member pays less than the plan price, the rest is saved as pending due.</p>`
         }
-        <label class="field"><span>Referred by</span><input class="input" name="referred_by" placeholder="Optional — who sent them?" value="${esc(member?.referred_by || "")}" /></label>
+        <div class="form-row">
+          <label class="field"><span>Height (cm)</span><input class="input" type="number" name="height_cm" min="50" max="250" step="0.1" placeholder="Optional — used for BMI" value="${member?.height_cm ?? ""}" /></label>
+          <label class="field"><span>Referred by</span><input class="input" name="referred_by" placeholder="Optional — who sent them?" value="${esc(member?.referred_by || "")}" /></label>
+        </div>
         <label class="field"><span>Notes</span><textarea class="input" name="notes" rows="2" placeholder="Optional notes">${esc(member?.notes || (lead ? `Goal: ${goalLabel(lead.goal)}${lead.notes ? " · " + lead.notes : ""}` : ""))}</textarea></label>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
@@ -1285,6 +1482,7 @@
         start_date: String(fd.get("start_date") || ""),
         notes: String(fd.get("notes") || "").trim(),
         referred_by: String(fd.get("referred_by") || "").trim(),
+        height_cm: fd.get("height_cm") === "" ? null : Number(fd.get("height_cm")),
       };
       if (isEdit) {
         payload.status = String(fd.get("status") || "active");
@@ -1292,6 +1490,8 @@
       } else {
         payload.record_payment = fd.get("record_payment") === "on";
         payload.payment_method = String(fd.get("payment_method") || "Cash");
+        const paidRaw = String(fd.get("amount_paid") ?? "").trim();
+        if (paidRaw !== "") payload.amount_paid = Number(paidRaw);
       }
       try {
         if (isEdit) await api(`/members/${member.id}`, { method: "PUT", body: payload });
@@ -1341,8 +1541,9 @@
           <label class="field"><span>Payment method *</span>
             <select class="input select" name="method">${["Cash", "UPI", "Card", "Bank"].map((m) => `<option>${m}</option>`).join("")}</select>
           </label>
-          <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional" /></label>
+          <label class="field"><span>Amount paid now (₹)</span><input class="input" type="number" name="amount_paid" min="0" step="1" placeholder="Leave empty for full price" /></label>
         </div>
+        <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional" /></label>
         <div class="renew-summary" id="renew-summary"></div>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-cancel>Cancel</button>
@@ -1380,6 +1581,7 @@
             start_date: String(fd.get("start_date") || ""),
             method: String(fd.get("method") || "Cash"),
             note: String(fd.get("note") || "").trim(),
+            amount_paid: String(fd.get("amount_paid") ?? "").trim() === "" ? undefined : Number(fd.get("amount_paid")),
           },
         });
         closeModal();
@@ -1395,8 +1597,17 @@
   async function renderPayments() {
     const canAdd = !!state.caps.manage_payments;
     const showExpenses = !isMember();
+    const showDues = canAdd;
     setTopbar("Payments", longDate(), canAdd ? `<button class="btn btn-primary" id="add-payment">${ic.plus} Record Payment</button>` : "");
     $("#page").innerHTML = `
+      ${
+        showDues
+          ? `<section class="card" id="dues-card">
+              <div class="card-head"><h3 class="card-title">Pending Dues</h3><span class="chip" id="dues-chip">Balances to collect</span></div>
+              <div id="dues-list"></div>
+            </section>`
+          : ""
+      }
       <section class="card">
         ${
           isMember()
@@ -1469,7 +1680,75 @@
         });
       });
     }
-    await Promise.all([refresh(), refreshExpenses()]);
+    const refreshDues = async () => {
+      if (!showDues) return;
+      const members = await api("/members");
+      const due = members.filter((m) => Number(m.balance) > 0);
+      const box = $("#dues-list");
+      const chip = $("#dues-chip");
+      if (!box) return;
+      const totalDue = due.reduce((s, m) => s + Number(m.balance || 0), 0);
+      if (chip) chip.textContent = due.length ? `${fmtMoney(totalDue)} from ${due.length} member${due.length === 1 ? "" : "s"}` : "All clear";
+      box.innerHTML = due.length
+        ? `<div class="table-wrap"><table class="table">
+            <thead><tr><th>Member</th><th>Phone</th><th>Plan</th><th class="ta-right">Balance</th><th class="ta-right"></th></tr></thead>
+            <tbody>${due
+              .map(
+                (m) => `<tr>
+                  <td><div class="member-cell">${avatar(m.name)}<span class="cell-name">${esc(m.name)}</span></div></td>
+                  <td class="nowrap">${esc(m.phone || "—")}</td>
+                  <td>${esc(m.plan_name || "—")}</td>
+                  <td class="ta-right amount-cell neg">${fmtMoney(m.balance)}</td>
+                  <td class="ta-right"><button class="btn btn-primary btn-sm" data-collect="${m.id}">Collect</button></td>
+                </tr>`,
+              )
+              .join("")}</tbody>
+          </table></div>`
+        : `<div class="empty-mini">No pending dues. Every member is paid up.</div>`;
+      box.onclick = (e) => {
+        const btn = e.target.closest("[data-collect]");
+        if (!btn) return;
+        const m = due.find((x) => x.id === Number(btn.dataset.collect));
+        if (m) openCollectModal(m);
+      };
+    };
+    await Promise.all([refresh(), refreshExpenses(), refreshDues()]);
+  }
+
+  function openCollectModal(member) {
+    const modal = openModal({
+      title: "Collect Balance",
+      subtitle: `${member.name} · pending due ${fmtMoney(member.balance)}`,
+      body: `<form id="collect-form" class="form">
+        <div class="form-row">
+          <label class="field"><span>Amount to collect (₹) *</span><input class="input" type="number" name="amount" min="1" max="${Number(member.balance)}" step="1" required value="${Number(member.balance)}" /></label>
+          <label class="field"><span>Payment method *</span><select class="input select" name="method">${["Cash", "UPI", "Card", "Bank"].map((m) => `<option>${m}</option>`).join("")}</select></label>
+        </div>
+        <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional" /></label>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${ic.check} Record Payment</button></div>
+      </form>`,
+    });
+    const form = $("#collect-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        const res = await api(`/members/${member.id}/collect`, {
+          method: "POST",
+          body: {
+            amount: Number(fd.get("amount")),
+            method: String(fd.get("method") || "Cash"),
+            note: String(fd.get("note") || "").trim(),
+          },
+        });
+        closeModal();
+        toast(`Balance collected · ${res.invoice_no}`);
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
   }
 
   function renderExpensesTable(rows) {
@@ -2222,9 +2501,48 @@
         ? `<button class="btn btn-ghost" id="gen-workout">${ic.dumbbell} Generate Workout</button><button class="btn btn-primary" id="gen-diet">${ic.clipboard} Generate Diet</button>`
         : "",
     );
-    const [workouts, diets] = await Promise.all([api("/workouts"), api("/diets")]);
+    const canLog = isMember() || !!state.caps.manage_coaching || !!state.caps.manage_members;
+    const [workouts, diets, logs, members] = await Promise.all([
+      api("/workouts"),
+      api("/diets"),
+      api("/workout-logs"),
+      isMember() ? Promise.resolve([]) : api("/members").catch(() => []),
+    ]);
     state.wk = workouts;
     state.dt = diets;
+    state.logs = logs;
+
+    const best = {};
+    for (const l of logs) {
+      const rm = Number(l.weight) * (1 + Number(l.reps) / 30);
+      if (!best[l.exercise] || rm > best[l.exercise].rm) best[l.exercise] = { rm, weight: l.weight, reps: l.reps, name: l.member_name };
+    }
+    const bestRows = Object.entries(best)
+      .sort((a, b) => b[1].rm - a[1].rm)
+      .slice(0, 6)
+      .map(
+        ([ex, b]) => `<div class="exp-row"><div class="exp-info"><div class="exp-name">${esc(ex)}</div><div class="exp-sub">${esc(b.name || "")} · ${esc(b.weight)} kg × ${b.reps} reps</div></div><span class="pill pill-active">1RM ≈ ${b.rm.toFixed(1)} kg</span></div>`,
+      )
+      .join("");
+    const logRows = logs.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Date</th>${isMember() ? "" : "<th>Member</th>"}<th>Exercise</th><th>Sets × Reps</th><th class="ta-right">Weight</th><th>Notes</th><th></th></tr></thead>
+          <tbody>${logs
+            .slice(0, 15)
+            .map(
+              (l) => `<tr>
+                <td class="nowrap">${fmtDate(l.date)}</td>
+                ${isMember() ? "" : `<td><span class="cell-name">${esc(l.member_name)}</span></td>`}
+                <td><span class="cell-name">${esc(l.exercise)}</span></td>
+                <td>${l.sets} × ${l.reps}</td>
+                <td class="ta-right amount-cell">${esc(l.weight)} kg</td>
+                <td><span class="muted">${esc(l.notes || "—")}</span></td>
+                <td class="ta-right"><button class="icon-btn danger" data-del-log="${l.id}" title="Delete log" aria-label="Delete log">${ic.trash}</button></td>
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini">No workout logs yet. Log a lift to track strength.</div>`;
 
     $("#page").innerHTML = `
       <section class="grid-2">
@@ -2236,12 +2554,33 @@
           <div class="card-head"><h3 class="card-title">Diet Plans</h3><span class="chip">${diets.length} plan${diets.length === 1 ? "" : "s"}</span></div>
           ${planList(diets, "diets")}
         </div>
+      </section>
+      <section class="card" id="strength-card">
+        <div class="card-head">
+          <h3 class="card-title">Strength Tracker</h3>
+          <div class="row-actions"><span class="chip">Estimated 1RM</span>${canLog ? `<button class="btn btn-primary btn-sm" id="add-log">${ic.plus} Log Workout</button>` : ""}</div>
+        </div>
+        ${bestRows ? `<div class="exp-list" style="margin-bottom:14px">${bestRows}</div>` : ""}
+        <div id="logs-table">${logRows}</div>
       </section>`;
 
     const genW = $("#gen-workout");
     if (genW) genW.addEventListener("click", () => openGenerateModal("workouts"));
     const genD = $("#gen-diet");
     if (genD) genD.addEventListener("click", () => openGenerateModal("diets"));
+    const addLog = $("#add-log");
+    if (addLog) addLog.addEventListener("click", () => openWorkoutLogModal(members));
+    $("#strength-card").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-del-log]");
+      if (!btn) return;
+      try {
+        await api(`/workout-logs/${btn.dataset.delLog}`, { method: "DELETE" });
+        toast("Workout log deleted.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
 
     $$("section", $("#page")).forEach((section) =>
       section.addEventListener("click", async (e) => {
@@ -2276,6 +2615,56 @@
         }
       }),
     );
+  }
+
+  function openWorkoutLogModal(members) {
+    const modal = openModal({
+      title: "Log Workout",
+      subtitle: "Track sets, reps and weight",
+      body: `<form id="log-form" class="form">
+        ${
+          isMember()
+            ? ""
+            : `<label class="field"><span>Member *</span><select class="input select" name="member_id" required>${options((members || []).map((m) => ({ value: m.id, label: `${m.name} — ${m.phone}` })), "", "Select member...")}</select></label>`
+        }
+        <div class="form-row">
+          <label class="field"><span>Exercise *</span><input class="input" name="exercise" required placeholder="e.g. Bench Press" /></label>
+          <label class="field"><span>Date *</span><input class="input" type="date" name="date" required value="${todayISO()}" /></label>
+        </div>
+        <div class="form-row cols-4">
+          <label class="field"><span>Sets *</span><input class="input" type="number" name="sets" min="1" max="50" required value="3" /></label>
+          <label class="field"><span>Reps *</span><input class="input" type="number" name="reps" min="1" max="500" required value="10" /></label>
+          <label class="field"><span>Weight (kg) *</span><input class="input" type="number" name="weight" min="0" step="0.5" required value="20" /></label>
+          <label class="field"><span>Notes</span><input class="input" name="notes" placeholder="Optional" /></label>
+        </div>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save Log</button></div>
+      </form>`,
+    });
+    const form = $("#log-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api("/workout-logs", {
+          method: "POST",
+          body: {
+            member_id: fd.get("member_id") ? Number(fd.get("member_id")) : undefined,
+            exercise: String(fd.get("exercise") || "").trim(),
+            date: String(fd.get("date") || ""),
+            sets: Number(fd.get("sets")),
+            reps: Number(fd.get("reps")),
+            weight: Number(fd.get("weight")),
+            notes: String(fd.get("notes") || "").trim(),
+          },
+        });
+        closeModal();
+        toast("Workout logged.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
   }
 
   function openPlanView(p, type) {
@@ -2336,14 +2725,270 @@
     });
   }
 
+  /* ============================= CHALLENGES =========================== */
+  async function renderChallenges() {
+    const canManage = !!state.caps.manage_training && !isMember();
+    setTopbar("Challenges", longDate(), canManage ? `<button class="btn btn-primary" id="add-challenge">${ic.plus} New Challenge</button>` : "");
+    const [list, members] = await Promise.all([api("/challenges"), canManage ? api("/members").catch(() => []) : Promise.resolve([])]);
+    state.challenges = list;
+    state.challengeMembers = members;
+    const cards = list.length
+      ? list
+          .map((c) => {
+            const max = Math.max(1, ...c.entries.map((e) => Number(e.value) || 0), Number(c.target) || 0);
+            const rows = c.entries.length
+              ? c.entries
+                  .map((e, i) => {
+                    const pct = Math.min(100, Math.round((Number(e.value) / max) * 100));
+                    return `<div class="split-row">
+                        <div class="split-top"><span><span class="rank">#${i + 1}</span> ${esc(e.member_name)}</span><strong>${esc(e.value)} ${esc(c.metric.toLowerCase())}</strong></div>
+                        <div class="split-track"><div class="split-bar" style="width:${pct}%"></div></div>
+                      </div>`;
+                  })
+                  .join("")
+              : `<div class="empty-mini">No one has joined this challenge yet.</div>`;
+            return `<section class="card challenge-card" data-challenge="${c.id}">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">${ic.trophy} ${esc(c.title)}</h3>
+                  <div class="cell-sub">${fmtDate(c.start_date)} → ${fmtDate(c.end_date)} · Target: ${esc(c.target)} ${esc(c.metric.toLowerCase())}${c.reward ? ` · Reward: ${esc(c.reward)}` : ""}</div>
+                </div>
+                <div class="row-actions">
+                  ${c.active ? (c.days_left >= 0 ? pill("active", `${c.days_left} day${c.days_left === 1 ? "" : "s"} left`) : pill("inactive", "Ended")) : pill("inactive", "Hidden")}
+                  ${isMember() ? `<button class="btn btn-primary btn-sm" data-log-challenge="${c.id}">${ic.plus} Log Progress</button>` : ""}
+                  ${canManage ? `<button class="btn btn-ghost btn-sm" data-entry-challenge="${c.id}">Update Member</button><button class="icon-btn" data-edit-challenge="${c.id}" title="Edit challenge">${ic.edit}</button><button class="icon-btn danger" data-del-challenge="${c.id}" title="Delete challenge">${ic.trash}</button>` : ""}
+                </div>
+              </div>
+              <div class="split-list">${rows}</div>
+            </section>`;
+          })
+          .join("")
+      : `<section class="card"><div class="empty-state">${ic.trophy}<h3>No challenges yet</h3><p>${canManage ? "Create a challenge to boost member motivation and visits." : "Ask the gym team about the next challenge."}</p></div></section>`;
+    $("#page").innerHTML = `<div id="challenge-list">${cards}</div>`;
+
+    const addBtn = $("#add-challenge");
+    if (addBtn) addBtn.addEventListener("click", () => openChallengeModal());
+    $("#challenge-list").addEventListener("click", async (e) => {
+      const log = e.target.closest("[data-log-challenge]");
+      const entry = e.target.closest("[data-entry-challenge]");
+      const edit = e.target.closest("[data-edit-challenge]");
+      const del = e.target.closest("[data-del-challenge]");
+      const find = (id) => list.find((c) => c.id === Number(id));
+      try {
+        if (log) {
+          const c = find(log.dataset.logChallenge);
+          if (c) openChallengeEntryModal(c, null, c.mine);
+        } else if (entry) {
+          const c = find(entry.dataset.entryChallenge);
+          if (c) openChallengeEntryModal(c, members, null);
+        } else if (edit) {
+          const c = find(edit.dataset.editChallenge);
+          if (c) openChallengeModal(c);
+        } else if (del) {
+          const c = find(del.dataset.delChallenge);
+          if (!c) return;
+          confirmModal({
+            title: "Delete Challenge",
+            message: `Delete challenge <strong>${esc(c.title)}</strong> and its progress?`,
+            confirmLabel: "Delete Challenge",
+            onConfirm: async () => {
+              await api(`/challenges/${c.id}`, { method: "DELETE" });
+              closeModal();
+              toast("Challenge deleted.");
+              await render();
+            },
+          });
+        }
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
+  function openChallengeModal(ch = null) {
+    const isEdit = !!ch;
+    const modal = openModal({
+      title: isEdit ? "Edit Challenge" : "New Challenge",
+      subtitle: "Motivate members with a goal and a reward",
+      body: `<form id="challenge-form" class="form">
+        <label class="field"><span>Title *</span><input class="input" name="title" required value="${esc(ch?.title || "")}" placeholder="e.g. 30-Day Consistency Challenge" /></label>
+        <div class="form-row">
+          <label class="field"><span>Metric</span><select class="input select" name="metric">${["Check-ins", "Kg lost", "Workouts", "Steps", "Custom"].map((m) => `<option ${ch?.metric === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+          <label class="field"><span>Target</span><input class="input" type="number" name="target" min="0" value="${ch?.target ?? 20}" /></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Start date *</span><input class="input" type="date" name="start_date" required value="${ch?.start_date || todayISO()}" /></label>
+          <label class="field"><span>End date *</span><input class="input" type="date" name="end_date" required value="${ch?.end_date || addMonths(todayISO(), 1)}" /></label>
+        </div>
+        <label class="field"><span>Reward</span><input class="input" name="reward" value="${esc(ch?.reward || "")}" placeholder="e.g. 1 month free membership" /></label>
+        <label class="check"><input type="checkbox" name="active" ${!ch || ch.active ? "checked" : ""} /><span>Show to members</span></label>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "Create Challenge"}</button></div>
+      </form>`,
+    });
+    const form = $("#challenge-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = {
+        title: String(fd.get("title") || "").trim(),
+        metric: String(fd.get("metric") || "Check-ins"),
+        target: Number(fd.get("target") || 0),
+        start_date: String(fd.get("start_date") || ""),
+        end_date: String(fd.get("end_date") || ""),
+        reward: String(fd.get("reward") || "").trim(),
+        active: fd.get("active") === "on",
+      };
+      try {
+        if (isEdit) await api(`/challenges/${ch.id}`, { method: "PUT", body: payload });
+        else await api("/challenges", { method: "POST", body: payload });
+        closeModal();
+        toast(isEdit ? "Challenge updated." : "Challenge created.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
+  function openChallengeEntryModal(challenge, members, mine) {
+    const current = mine ? Number(mine.value) : 0;
+    const modal = openModal({
+      title: isMember() ? "Log Progress" : "Update Member Progress",
+      subtitle: `${challenge.title} · target ${challenge.target} ${challenge.metric.toLowerCase()}`,
+      body: `<form id="entry-form" class="form">
+        ${isMember() || !members ? "" : `<label class="field"><span>Member *</span><select class="input select" name="member_id" required>${options(members.map((m) => ({ value: m.id, label: `${m.name} — ${m.phone}` })), "", "Select member...")}</select></label>`}
+        <label class="field"><span>Progress (${esc(challenge.metric)}) *</span><input class="input" type="number" name="value" min="0" step="1" required value="${current}" /></label>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Save Progress</button></div>
+      </form>`,
+    });
+    const form = $("#entry-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api(`/challenges/${challenge.id}/entries`, {
+          method: "POST",
+          body: {
+            member_id: fd.get("member_id") ? Number(fd.get("member_id")) : undefined,
+            value: Number(fd.get("value")),
+          },
+        });
+        closeModal();
+        toast("Progress saved.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
   /* ================================ STORE ============================= */
+  async function renderMemberStore() {
+    setTopbar("Store", longDate(), "");
+    const [products, orders] = await Promise.all([api("/products"), api("/orders")]);
+    const catalog = products.length
+      ? products
+          .map(
+            (p) => `<tr>
+              <td><div class="cell-name">${esc(p.name)}</div><div class="cell-sub">${esc(p.category || "")}</div></td>
+              <td class="amount-cell">${fmtMoney(p.price)}</td>
+              <td>${Number(p.stock) > 0 ? `${p.stock} in stock` : `<span class="neg">Out of stock</span>`}</td>
+              <td class="ta-right"><button class="btn btn-primary btn-sm" data-order-product="${p.id}" ${Number(p.stock) <= 0 ? "disabled" : ""}>Request Order</button></td>
+            </tr>`,
+          )
+          .join("")
+      : `<tr><td colspan="4"><div class="empty-mini">No products on sale yet.</div></td></tr>`;
+    const myOrders = orders.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Date</th><th>Product</th><th>Qty</th><th class="ta-right">Total</th><th>Status</th><th></th></tr></thead>
+          <tbody>${orders
+            .map(
+              (o) => `<tr>
+                <td class="nowrap">${fmtDate(String(o.created_at || "").slice(0, 10))}</td>
+                <td><span class="cell-name">${esc(o.product_name)}</span></td>
+                <td>${o.qty}</td>
+                <td class="ta-right amount-cell">${fmtMoney(o.total)}</td>
+                <td>${pill(o.status === "fulfilled" ? "active" : o.status === "cancelled" ? "inactive" : "expiring", cap(o.status))}</td>
+                <td class="ta-right">${o.status === "pending" ? `<button class="btn btn-ghost btn-sm" data-cancel-order="${o.id}">Cancel</button>` : ""}</td>
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini">No orders yet. Request a product and pay at the counter.</div>`;
+    $("#page").innerHTML = `<div id="member-store">
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">Nutrition &amp; Supplement Store</h3><span class="chip">${products.length} item${products.length === 1 ? "" : "s"}</span></div>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Product</th><th>Price</th><th>Stock</th><th class="ta-right"></th></tr></thead>
+          <tbody>${catalog}</tbody>
+        </table></div>
+      </section>
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">My Orders</h3><span class="chip">Order requests</span></div>
+        ${myOrders}
+      </section></div>`;
+    $("#member-store").addEventListener("click", async (e) => {
+      const req = e.target.closest("[data-order-product]");
+      const cancel = e.target.closest("[data-cancel-order]");
+      try {
+        if (req) {
+          const p = products.find((x) => x.id === Number(req.dataset.orderProduct));
+          if (!p) return;
+          openOrderModal(p);
+        } else if (cancel) {
+          await api(`/orders/${cancel.dataset.cancelOrder}/cancel`, { method: "POST" });
+          toast("Order cancelled.");
+          await render();
+        }
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
+  function openOrderModal(product) {
+    const modal = openModal({
+      title: "Request Order",
+      subtitle: product.name,
+      body: `<form id="order-form" class="form">
+        <div class="form-row">
+          <label class="field"><span>Quantity *</span><input class="input" type="number" name="qty" min="1" max="${Number(product.stock)}" step="1" required value="1" /></label>
+          <label class="field"><span>Price</span><input class="input" value="${fmtMoney(product.price)}" disabled /></label>
+        </div>
+        <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional — e.g. collect in the evening" /></label>
+        <p class="cell-sub">Pay at the counter when you collect. The gym will confirm your order.</p>
+        <div class="modal-actions"><button type="button" class="btn btn-ghost" data-cancel>Cancel</button><button type="submit" class="btn btn-primary">Send Order Request</button></div>
+      </form>`,
+    });
+    const form = $("#order-form", modal);
+    $("[data-cancel]", form).addEventListener("click", closeModal);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      try {
+        await api("/orders", {
+          method: "POST",
+          body: { product_id: product.id, qty: Number(fd.get("qty")), note: String(fd.get("note") || "").trim() },
+        });
+        closeModal();
+        toast("Order request sent.");
+        await render();
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+  }
+
   async function renderStore() {
+    if (isMember()) return renderMemberStore();
     setTopbar(
       "Store",
       longDate(),
       state.caps.manage_store ? `<button class="btn btn-ghost" id="add-product">${ic.plus} Add Product</button><button class="btn btn-primary" id="record-sale">${ic.plus} Record Sale</button>` : "",
     );
-    const [products, sales] = await Promise.all([api("/products"), api("/sales")]);
+    const [products, sales, orders] = await Promise.all([api("/products"), api("/sales"), api("/orders")]);
 
     const prodTable = products.length
       ? `<div class="table-wrap"><table class="table">
@@ -2381,10 +3026,34 @@
         </table></div>`
       : `<div class="empty-mini">No sales yet.</div>`;
 
+    const pendingOrders = orders.filter((o) => o.status === "pending");
+    const ordersTable = pendingOrders.length
+      ? `<div class="table-wrap"><table class="table">
+          <thead><tr><th>Date</th><th>Member</th><th>Product</th><th>Qty</th><th class="ta-right">Total</th><th>Note</th><th class="ta-right">Actions</th></tr></thead>
+          <tbody>${pendingOrders
+            .map(
+              (o) => `<tr>
+                <td class="nowrap">${fmtDate(String(o.created_at || "").slice(0, 10))}</td>
+                <td><div class="member-cell">${avatar(o.member_name)}<span class="cell-name">${esc(o.member_name)}</span></div></td>
+                <td><span class="cell-name">${esc(o.product_name)}</span></td>
+                <td>${o.qty}</td>
+                <td class="ta-right amount-cell">${fmtMoney(o.total)}</td>
+                <td><span class="muted">${esc(o.note || "—")}</span></td>
+                <td class="ta-right"><div class="row-actions">${state.caps.manage_store ? `<button class="btn btn-primary btn-sm" data-fulfill-order="${o.id}">Fulfill</button>` : ""}<button class="btn btn-ghost btn-sm" data-cancel-order="${o.id}">Cancel</button></div></td>
+              </tr>`,
+            )
+            .join("")}</tbody>
+        </table></div>`
+      : `<div class="empty-mini">No pending order requests.</div>`;
+
     $("#page").innerHTML = `
       <section class="card">
         <div class="card-head"><h3 class="card-title">Products</h3><span class="chip">${products.length} item${products.length === 1 ? "" : "s"}</span></div>
         ${prodTable}
+      </section>
+      <section class="card" id="orders-card">
+        <div class="card-head"><h3 class="card-title">Order Requests</h3><span class="chip">${pendingOrders.length} pending</span></div>
+        ${ordersTable}
       </section>
       <section class="card">
         <div class="card-head"><h3 class="card-title">Recent Sales</h3><span class="chip">Inventory &amp; supplements</span></div>
@@ -2395,6 +3064,23 @@
     if (addP) addP.addEventListener("click", () => openProductModal());
     const saleBtn = $("#record-sale");
     if (saleBtn) saleBtn.addEventListener("click", () => openSaleModal(products));
+    $("#orders-card").addEventListener("click", async (e) => {
+      const ful = e.target.closest("[data-fulfill-order]");
+      const can = e.target.closest("[data-cancel-order]");
+      try {
+        if (ful) {
+          await api(`/orders/${ful.dataset.fulfillOrder}/fulfill`, { method: "POST", body: { method: "Cash" } });
+          toast("Order fulfilled. Stock and sales updated.");
+          await render();
+        } else if (can) {
+          await api(`/orders/${can.dataset.cancelOrder}/cancel`, { method: "POST" });
+          toast("Order cancelled.");
+          await render();
+        }
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
     $$("section", $("#page")).forEach((section) => {
       section.addEventListener("click", (e) => {
         const ed = e.target.closest("[data-edit-product]");
@@ -2536,7 +3222,24 @@
   /* =============================== INSIGHTS =========================== */
   async function renderInsights() {
     setTopbar("Insights", longDate(), "");
-    const [d, auditRows] = await Promise.all([api("/insights"), state.caps.view_audit ? api("/audit") : Promise.resolve([])]);
+    const [d, auditRows, advisor] = await Promise.all([
+      api("/insights"),
+      state.caps.view_audit ? api("/audit") : Promise.resolve([]),
+      api("/ai/advisor").catch(() => ({ tips: [] })),
+    ]);
+    const advisorHtml = advisor.tips && advisor.tips.length
+      ? `<section class="card advisor-card">
+          <div class="card-head"><h3 class="card-title">${ic.spark} AI Business Advisor</h3><span class="chip">Smart tips from your live data</span></div>
+          <div class="advisor-list">${advisor.tips
+            .map(
+              (t) => `<a class="advisor-tip tone-${esc(t.tone)}" href="${esc(t.href || "#/insights")}">
+                <span class="advisor-dot"></span>
+                <span class="advisor-text"><strong>${esc(t.title)}</strong><span>${esc(t.text)}</span></span>
+              </a>`,
+            )
+            .join("")}</div>
+        </section>`
+      : "";
     const maxPlan = Math.max(1, ...d.planSplit.map((p) => Number(p.n) || 0));
     const planRows = d.planSplit.length
       ? d.planSplit
@@ -2628,6 +3331,8 @@
         ${statCard("Expenses This Month", fmtMoney(d.totals.expensesThisMonth), ic.wallet, `${fmtMoney(d.totals.expensesTotal)} all time`)}
         ${statCard("Net This Month", fmtMoney(d.totals.netThisMonth), ic.chart, "Revenue minus expenses")}
       </section>
+
+      ${advisorHtml}
 
       <section class="card">
         <div class="card-head"><h3 class="card-title">Revenue — Last 12 Months</h3><span class="chip">Payments</span></div>
@@ -2761,6 +3466,21 @@
         <div class="exp-list">${annList}</div>
       </section>
 
+      <section class="card" id="backup-card">
+        <div class="card-head"><h3 class="card-title">Data &amp; Backup</h3><span class="chip">Export and import</span></div>
+        <div class="quick-row">
+          <a class="btn btn-ghost" href="/api/members/export/csv" download>${ic.download} Members CSV</a>
+          <a class="btn btn-ghost" href="/api/payments/export/csv" download>${ic.download} Payments CSV</a>
+          <a class="btn btn-ghost" href="/api/expenses/export/csv" download>${ic.download} Expenses CSV</a>
+          <a class="btn btn-ghost" href="/api/leads/export/csv" download>${ic.download} Leads CSV</a>
+          <a class="btn btn-primary" href="/api/export/backup.json" download>${ic.download} Full Backup (JSON)</a>
+        </div>
+        <div style="margin-top:16px;max-width:520px">
+          <label class="field"><span>Import Members from CSV</span><input type="file" id="import-csv" accept=".csv,text/csv" class="input" /></label>
+          <p class="cell-sub">Header row: <code>name, phone, email, gender, plan, start_date, notes, referred_by</code>. The plan name must match a plan. Unknown plans use the first plan. Phone numbers already in the gym are skipped.</p>
+        </div>
+      </section>
+
       <section class="grid-2">
         <div class="card">
           <div class="card-head"><h3 class="card-title">Change My Password</h3></div>
@@ -2829,6 +3549,24 @@
         toast(err.message, "err");
       }
     });
+
+    /* CSV import */
+    const importInput = $("#import-csv");
+    if (importInput) {
+      importInput.addEventListener("change", async () => {
+        const file = importInput.files && importInput.files[0];
+        if (!file) return;
+        try {
+          const rows = parseCsv(await file.text());
+          if (!rows.length) return toast("No rows found in the file. Check the header row.", "err");
+          const res = await api("/members/import", { method: "POST", body: { rows } });
+          toast(`Imported ${res.imported} member${res.imported === 1 ? "" : "s"}.` + (res.skipped && res.skipped.length ? ` Skipped ${res.skipped.length}.` : ""));
+          await render();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    }
 
     /* users */
     $("#add-user").addEventListener("click", () => openUserModal());

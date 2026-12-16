@@ -268,6 +268,64 @@ const SCHEMA = [
     notes TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS visitors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone TEXT DEFAULT '',
+    purpose TEXT DEFAULT 'Gym visit',
+    visit_date TEXT NOT NULL,
+    in_time TEXT DEFAULT '',
+    out_time TEXT,
+    follow_up TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'in',
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS challenges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    metric TEXT NOT NULL DEFAULT 'Check-ins',
+    target INTEGER NOT NULL DEFAULT 0,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reward TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS challenge_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    challenge_id INTEGER NOT NULL REFERENCES challenges(id) ON DELETE CASCADE,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    value INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (challenge_id, member_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS workout_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    date TEXT NOT NULL,
+    exercise TEXT NOT NULL,
+    sets INTEGER NOT NULL DEFAULT 1,
+    reps INTEGER NOT NULL DEFAULT 1,
+    weight REAL NOT NULL DEFAULT 0,
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE TABLE IF NOT EXISTS orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    qty INTEGER NOT NULL DEFAULT 1,
+    total REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    note TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+];
+
+const MIGRATIONS = [
+  `ALTER TABLE members ADD COLUMN balance REAL NOT NULL DEFAULT 0`,
+  `ALTER TABLE members ADD COLUMN height_cm REAL`,
 ];
 
 /* ------------------------------- seed ------------------------------- */
@@ -479,6 +537,85 @@ async function seed() {
     await lead("Meera Iyer", "97650 33221", "general_fitness", "Facebook", "lost", "", "Moved to another city.");
   }
 
+  const visitorCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM visitors");
+  if (Number(visitorCount?.n ?? 0) === 0) {
+    const t = todayStr();
+    await run(
+      "INSERT INTO visitors (name, phone, purpose, visit_date, in_time, out_time, status, notes) VALUES (?, ?, ?, ?, ?, ?, 'out', ?)",
+      ["Kiran Pawar", "98221 55443", "Gym visit", t, "10:15", "10:40", "Wants a monthly plan."],
+    );
+    await run(
+      "INSERT INTO visitors (name, phone, purpose, visit_date, in_time, status, notes) VALUES (?, ?, ?, ?, ?, 'in', ?)",
+      ["Ganesh More", "98901 22110", "Trial workout", t, "11:05", "Friend of Sahil Verma."],
+    );
+  }
+
+  const challengeCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM challenges");
+  if (Number(challengeCount?.n ?? 0) === 0) {
+    const t = todayStr();
+    const c1 = (
+      await run(
+        "INSERT INTO challenges (title, metric, target, start_date, end_date, reward, active) VALUES (?, ?, ?, ?, ?, ?, 1)",
+        ["30-Day Consistency Challenge", "Check-ins", 20, addDays(t, -7), addDays(t, 23), "1 month free membership"],
+      )
+    ).id;
+    const c2 = (
+      await run(
+        "INSERT INTO challenges (title, metric, target, start_date, end_date, reward, active) VALUES (?, ?, ?, ?, ?, ?, 1)",
+        ["Summer Fat Loss Challenge", "Kg lost", 6, addDays(t, -12), addDays(t, 18), "10% off next renewal"],
+      )
+    ).id;
+    const ms = await all<{ id: number }>("SELECT id FROM members ORDER BY id ASC LIMIT 4");
+    const scores: [number, number, number][] = [
+      [c1, 0, 12],
+      [c1, 1, 9],
+      [c1, 2, 7],
+      [c2, 0, 2],
+      [c2, 3, 3],
+    ];
+    for (const [c, idx, value] of scores) {
+      const m = ms[Number(idx)];
+      if (m) {
+        await run("INSERT OR IGNORE INTO challenge_entries (challenge_id, member_id, value) VALUES (?, ?, ?)", [c, Number(m.id), value]);
+      }
+    }
+  }
+
+  const logCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM workout_logs");
+  if (Number(logCount?.n ?? 0) === 0) {
+    const m = await one<{ id: number }>("SELECT id FROM members WHERE name = 'Aarav Sharma' LIMIT 1");
+    if (m) {
+      const t = todayStr();
+      await run("INSERT INTO workout_logs (member_id, date, exercise, sets, reps, weight, notes) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+        m.id,
+        addDays(t, -5),
+        "Bench Press",
+        3,
+        10,
+        40,
+        "",
+      ]);
+      await run("INSERT INTO workout_logs (member_id, date, exercise, sets, reps, weight, notes) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+        m.id,
+        t,
+        "Bench Press",
+        3,
+        8,
+        45,
+        "Felt strong",
+      ]);
+      await run("INSERT INTO workout_logs (member_id, date, exercise, sets, reps, weight, notes) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+        m.id,
+        t,
+        "Squat",
+        4,
+        8,
+        60,
+        "",
+      ]);
+    }
+  }
+
   const progressCount = await one<{ n: number }>("SELECT COUNT(*) AS n FROM progress");
   if (Number(progressCount?.n ?? 0) === 0) {
     const m = await one<{ id: number; name: string }>("SELECT id, name FROM members WHERE name = 'Aarav Sharma' LIMIT 1");
@@ -498,6 +635,13 @@ async function seed() {
 
 async function init() {
   for (const sql of SCHEMA) await run(sql);
+  for (const sql of MIGRATIONS) {
+    try {
+      await run(sql);
+    } catch {
+      /* column already exists */
+    }
+  }
   await seed();
 }
 
