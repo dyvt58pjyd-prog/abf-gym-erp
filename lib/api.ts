@@ -391,6 +391,11 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json({ gym_name: g.gym_name, tagline: g.tagline });
   }
   if (method === "GET" && path === "/health") return json({ ok: true });
+  if (method === "GET" && path === "/test/pdf") {
+    const { buildReceiptPdf } = await import("./receipt");
+    const buf = await buildReceiptPdf({ gym: { gym_name: "All Body Fitness" }, title: "Test", invoice: "T-1", date: "2026-12-16", rows: [["A","B"]], note: "note" });
+    return new Response(new Uint8Array(buf), { status: 200, headers: { "Content-Type": "application/pdf", "Content-Disposition": "inline; filename=test.pdf" } });
+  }
 
   if (method === "POST" && path === "/auth/login") {
     const b = await body(req);
