@@ -2247,6 +2247,51 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json({ ok: true });
   }
 
+  /* ============================ PROGRESS PHOTOS ======================== */
+  const photoListMatch = path.match(/^\/members\/(\d+)\/photos$/);
+  if (photoListMatch) {
+    const memberId = Number(photoListMatch[1]);
+    const member = await getMember(memberId);
+    if (!member) return notFound();
+    if (isMember && memberId !== user.member_id) return forbidden();
+    if (method === "GET") {
+      return json(await all<any>("SELECT id, member_id, kind, note, taken_on, created_at, photo FROM progress_photos WHERE member_id = ? ORDER BY taken_on DESC, id DESC", [memberId]));
+    }
+    if (method === "POST") {
+      if (!caps.manage_members && !caps.manage_coaching && !(isMember && memberId === user.member_id)) return forbidden();
+      const b = await body(req);
+      const photo = String(b.photo || "").trim();
+      if (!photo) return err("Photo is required.");
+      if (!photo.startsWith("data:image/")) return err("Invalid photo data.");
+      const kind = ["before", "after", "progress"].includes(String(b.kind)) ? String(b.kind) : "progress";
+      const takenOn = isDate(b.taken_on) ? b.taken_on : todayStr();
+      const res = await run(
+        "INSERT INTO progress_photos (member_id, photo, kind, note, taken_on) VALUES (?, ?, ?, ?, ?)",
+        [memberId, photo, kind, String(b.note || "").trim(), takenOn],
+      );
+      await audit(user, "photo", `Added ${kind} photo for ${member.name}`);
+      return json({ id: res.id }, 201);
+    }
+  }
+  const photoDelMatch = path.match(/^\/photos\/(\d+)$/);
+  if (photoDelMatch && method === "DELETE") {
+    if (!caps.manage_members && !caps.manage_coaching) return forbidden();
+    const row = await one<any>("SELECT ph.*, m.name AS member_name FROM progress_photos ph JOIN members m ON m.id = ph.member_id WHERE ph.id = ?", [Number(photoDelMatch[1])]);
+    if (!row) return notFound();
+    await run("DELETE FROM progress_photos WHERE id = ?", [row.id]);
+    await audit(user, "photo", `Deleted photo of ${row.member_name}`);
+    return json({ ok: true });
+  }
+  const photoGetMatch = path.match(/^\/photos\/(\d+)$/);
+  if (photoGetMatch && method === "GET") {
+    const row = await one<any>("SELECT * FROM progress_photos WHERE id = ?", [Number(photoGetMatch[1])]);
+    if (!row) return notFound();
+    const member = await getMember(row.member_id);
+    if (!member) return notFound();
+    if (isMember && row.member_id !== user.member_id) return forbidden();
+    return json(row);
+  }
+
   /* ============================== VISITORS =========================== */
   if (method === "GET" && path === "/visitors") {
     if (isMember) return forbidden();
@@ -2873,6 +2918,57 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (!r.ok) return err(r.error || "Could not send the email.", 400);
     await audit(user, "email", `Sent email "${String(b.subject || "").trim()}" to ${to}`);
     return json({ ok: true }, 201);
+  }
+
+  /* ============================ REMINDERS ============================== */
+  if (method === "POST" && path === "/reminders/send") {
+    if (!caps.manage_members) return forbidden();
+    const b = await body(req);
+    const days = Math.max(1, Math.min(60, Number(b.days) || 7));
+    const cutoff = addDays(todayStr(), days);
+    const members = await memberRows();
+    const targets = members.filter((m) => m.eff_status !== "inactive" && m.expiry_date >= todayStr() && m.expiry_date <= cutoff);
+    const gm = await getGymInfo();
+    let sent = 0;
+    const failed: string[] = [];
+    for (const m of targets) {
+      if (!isEmail(m.email)) continue;
+      const daysLeft = daysBetween(todayStr(), m.expiry_date);
+      const html = emailHtml(gm, "Membership renewal reminder", rowsHtml([
+        ["Member", m.name],
+        ["Plan", m.plan_name || ""],
+        ["Expiry date", m.expiry_date],
+        ["Days left", String(daysLeft)],
+      ]) + `<p class="note">Your membership expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}. Renew now to keep access. Visit the front desk or reply to this email.</p>`);
+      const r = await sendMail({ to: m.email, subject: `${gm.gym_name} membership renewal reminder`, text: `Your membership expires on ${m.expiry_date}.`, html });
+      if (r.ok) sent += 1; else failed.push(m.name);
+    }
+    await audit(user, "reminder", `Sent ${sent} renewal reminder(s) for next ${days} days`);
+    return json({ sent, failed, total: targets.length });
+  }
+  if (method === "GET" && path === "/cron/reminders") {
+    const secret = url.searchParams.get("secret") || "";
+    const auth = req.headers.get("authorization") || "";
+    const ok = !!process.env.CRON_SECRET && (secret === process.env.CRON_SECRET || auth === `Bearer ${process.env.CRON_SECRET}`);
+    if (!ok) return err("Forbidden.", 403);
+    const cutoff = addDays(todayStr(), 7);
+    const members = await memberRows();
+    const targets = members.filter((m) => m.eff_status !== "inactive" && m.expiry_date >= todayStr() && m.expiry_date <= cutoff);
+    const gm = await getGymInfo();
+    let sent = 0;
+    for (const m of targets) {
+      if (!isEmail(m.email)) continue;
+      const daysLeft = daysBetween(todayStr(), m.expiry_date);
+      const html = emailHtml(gm, "Membership renewal reminder", rowsHtml([
+        ["Member", m.name],
+        ["Plan", m.plan_name || ""],
+        ["Expiry date", m.expiry_date],
+        ["Days left", String(daysLeft)],
+      ]) + `<p class="note">Your membership expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}. Renew now to keep access.</p>`);
+      const r = await sendMail({ to: m.email, subject: `${gm.gym_name} membership renewal reminder`, text: `Your membership expires on ${m.expiry_date}.`, html });
+      if (r.ok) sent += 1;
+    }
+    return json({ sent, total: targets.length });
   }
 
   return notFound();

@@ -1772,6 +1772,7 @@
       ? ""
       : `${
           canManage ? `<button class="btn btn-ghost" id="wa-expiring" title="Send WhatsApp reminders to members expiring soon">${ic.chat} WhatsApp Reminders</button>` : ""
+        }${canManage ? `<button class="btn btn-ghost" id="email-reminders" title="Email renewal reminders to members expiring soon">${ic.mail} Email Reminders</button>` : ""
         }<a class="btn btn-ghost" href="/api/members/export/csv" download title="Download the member list as a CSV file">${ic.download} Export CSV</a>${
           canManage ? `<button class="btn btn-primary" id="add-member">${ic.plus} Add Member</button>` : ""
         }`;
@@ -1818,6 +1819,15 @@
     if (addBtn) addBtn.addEventListener("click", () => openMemberModal());
     const waBtn = $("#wa-expiring");
     if (waBtn) waBtn.addEventListener("click", () => openWhatsAppDueModal());
+    const emailRemBtn = $("#email-reminders");
+    if (emailRemBtn) emailRemBtn.addEventListener("click", async () => {
+      try {
+        const r = await api("/reminders/send", { method: "POST", body: { days: 7 } });
+        toast(`Sent ${r.sent} of ${r.total} reminder(s).`);
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    });
     $("#members-table").addEventListener("click", (e) => {
       const pass = e.target.closest("[data-pass]");
       const progress = e.target.closest("[data-progress]");
@@ -2050,6 +2060,12 @@
     } catch (e) {
       return toast(e.message, "err");
     }
+    let photos = [];
+    try {
+      photos = await api(`/members/${member.id}/photos`);
+    } catch (e) {
+      photos = [];
+    }
     const canEdit = !!state.caps.manage_members || !!state.caps.manage_coaching;
     const list = rows.length
       ? `<div class="table-wrap"><table class="table">
@@ -2133,10 +2149,30 @@
       : member.height_cm
         ? `<div class="bmi-strip muted">Add a weight entry to see BMI.</div>`
         : `<div class="bmi-strip muted">Tip: add height in “Edit member” to see BMI here.</div>`;
+    const canPhoto = !!state.caps.manage_members || !!state.caps.manage_coaching || (state.user && state.user.member_id === member.id);
+    const photosHtml = `
+      <div class="card-head" style="margin-top:18px;margin-bottom:10px"><h3 class="card-title">Progress Photos</h3></div>
+      <div class="photo-grid">${photos.length ? photos.map((ph) => `<div class="photo-card">
+        <img src="${esc(ph.photo)}" alt="${esc(ph.kind)}" />
+        <div class="photo-meta"><span class="pill">${esc(ph.kind)}</span> <span class="muted">${esc(fmtDate(ph.taken_on))}</span></div>
+        ${ph.note ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(ph.note)}</div>` : ""}
+        ${canPhoto ? `<button class="icon-btn danger" data-photo-del="${ph.id}" title="Delete" style="position:absolute;top:6px;right:6px">${ic.trash}</button>` : ""}
+      </div>`).join("") : `<div class="empty-mini">No photos yet.</div>`}</div>
+      ${canPhoto ? `<form id="photo-form" class="form" style="margin-top:12px">
+        <div class="form-row">
+          <label class="field"><span>Photo *</span><input class="input" type="file" name="photo" accept="image/*" required /></label>
+          <label class="field"><span>Kind</span><select class="input select" name="kind"><option value="before">Before</option><option value="after">After</option><option value="progress" selected>Progress</option></select></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Date</span><input class="input" type="date" name="taken_on" value="${todayISO()}" /></label>
+          <label class="field"><span>Note</span><input class="input" name="note" placeholder="Optional" /></label>
+        </div>
+        <div class="modal-actions"><button type="submit" class="btn btn-primary">${ic.plus} Add Photo</button></div>
+      </form>` : ""}`;
     const modal = openModal({
       title: "Body Progress",
       subtitle: `${member.name} · measurements history`,
-      body: `${bmiHtml}${chartHtml}<div class="progress-list">${list}</div>${formHtml}`,
+      body: `${bmiHtml}${chartHtml}<div class="progress-list">${list}</div>${formHtml}${photosHtml}`,
     });
     const formEl = $("#progress-form", modal);
     if (formEl) {
@@ -2175,6 +2211,48 @@
         toast(err.message, "err");
       }
     });
+    const photoForm = $("#photo-form", modal);
+    if (photoForm) {
+      photoForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(photoForm);
+        const file = fd.get("photo");
+        if (!file) return toast("Choose a photo.", "err");
+        const reader = new FileReader();
+        reader.onload = async () => {
+          try {
+            await api(`/members/${member.id}/photos`, {
+              method: "POST",
+              body: {
+                photo: String(reader.result || ""),
+                kind: String(fd.get("kind") || "progress"),
+                taken_on: String(fd.get("taken_on") || ""),
+                note: String(fd.get("note") || "").trim(),
+              },
+            });
+            toast("Photo saved.");
+            await openProgressModal(member);
+          } catch (err) {
+            toast(err.message, "err");
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+    const photoGrid = $(".photo-grid", modal);
+    if (photoGrid) {
+      photoGrid.addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-photo-del]");
+        if (!btn) return;
+        try {
+          await api(`/photos/${btn.dataset.photoDel}`, { method: "DELETE" });
+          toast("Photo deleted.");
+          await openProgressModal(member);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      });
+    }
   }
 
   async function openMemberModal(member = null, lead = null) {

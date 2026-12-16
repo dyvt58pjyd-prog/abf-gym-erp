@@ -1087,3 +1087,12 @@ body.is-loading::before { opacity: 1; animation: loadBar 1.1s cubic-bezier(0.2, 
 @media (max-width: 580px) {
   .notif-panel { position: fixed; left: 16px; right: 16px; top: 64px; width: auto; max-width: none; }
 }
+
+/* progress photos */
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 8px; }
+.photo-card { position: relative; background: #0a0a0e; border: 1px solid var(--line-2); border-radius: 12px; overflow: hidden; }
+.photo-card img { width: 100%; height: 140px; object-fit: cover; display: block; }
+.photo-meta { padding: 8px 10px; display: flex; align-items: center; gap: 8px; font-size: 12px; }
+
+/* reminders button area */
+.reminder-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
