@@ -3312,6 +3312,69 @@ async function handleInner(req: NextRequest): Promise<Response> {
     return json({ ok: true, content });
   }
 
+  /* =============================== AI INSIGHTS ========================= */
+  if (method === "POST" && path === "/ai/insights") {
+    if (!caps.view_insights) return forbidden();
+    const apiKey = process.env.FREEMODEL_API_KEY;
+    if (!apiKey) return err("AI key is not configured on the server.");
+    const model = process.env.FREEMODEL_MODEL || "gpt-6-luna";
+    const d = await (async () => {
+      // reuse dashboard data
+      const t = todayStr();
+      const allMembers = await memberRows();
+      const active = allMembers.filter((m) => m.eff_status === "active").length;
+      const expired = allMembers.filter((m) => m.eff_status === "expired").length;
+      const revenueThisMonth = Number((await one<{ total: number }>("SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE substr(date,1,7)=?", [t.slice(0,7)]))?.total ?? 0);
+      const checkinsToday = Number((await one<{ n: number }>("SELECT COUNT(*) AS n FROM attendance WHERE date=?", [t]))?.n ?? 0);
+      const dues = Number((await one<{ total: number }>("SELECT COALESCE(SUM(balance),0) AS total FROM members WHERE balance>0"))?.total ?? 0);
+      return { totalMembers: allMembers.length, active, expired, revenueThisMonth, checkinsToday, dues };
+    })();
+    const prompt = `You are a gym business advisor. Given this gym data: total members ${d.totalMembers}, active ${d.active}, expired ${d.expired}, revenue this month ${d.revenueThisMonth}, check-ins today ${d.checkinsToday}, pending dues ${d.dues}. Give 5 short, actionable insights to grow revenue and retention. Use bullet points. No fluff.`;
+    let resp;
+    try {
+      resp = await fetch("https://freemodel.in/v1/chat/completions", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], max_tokens: 500, temperature: 0.6 }),
+      });
+    } catch (e) {
+      return err("AI request failed.");
+    }
+    if (!resp.ok) return err(`AI request failed (${resp.status}).`);
+    const data = await resp.json();
+    const content = String(data?.choices?.[0]?.message?.content || "").trim();
+    if (!content) return err("AI returned an empty response.");
+    return json({ content });
+  }
+
+  /* =============================== AI REMINDER ========================= */
+  const aiReminderMatch = path.match(/^\/ai\/reminder\/(\d+)$/);
+  if (aiReminderMatch && method === "POST") {
+    if (!caps.manage_members) return forbidden();
+    const memberId = Number(aiReminderMatch[1]);
+    const member = await getMember(memberId);
+    if (!member) return notFound();
+    const apiKey = process.env.FREEMODEL_API_KEY;
+    if (!apiKey) return err("AI key is not configured on the server.");
+    const model = process.env.FREEMODEL_MODEL || "gpt-6-luna";
+    const prompt = `Write a friendly WhatsApp renewal reminder message for a gym member named ${member.name}. Plan: ${member.plan_name || "membership"}. Expiry: ${member.expiry_date}. Keep it under 60 words, warm, and include a call to action to renew. No emojis overload.`;
+    let resp;
+    try {
+      resp = await fetch("https://freemodel.in/v1/chat/completions", {
+        method: "POST",
+        headers: { "Authorization": `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], max_tokens: 120, temperature: 0.7 }),
+      });
+    } catch (e) {
+      return err("AI request failed.");
+    }
+    if (!resp.ok) return err(`AI request failed (${resp.status}).`);
+    const data = await resp.json();
+    const content = String(data?.choices?.[0]?.message?.content || "").trim();
+    if (!content) return err("AI returned an empty response.");
+    return json({ content });
+  }
+
   return notFound();
 }
 

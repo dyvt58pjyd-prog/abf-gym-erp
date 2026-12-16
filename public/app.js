@@ -1877,6 +1877,7 @@
       const badges = e.target.closest("[data-badges]");
       const waiver = e.target.closest("[data-waiver]");
       const aicoach = e.target.closest("[data-aicoach]");
+      const aimsg = e.target.closest("[data-aimsg]");
       const renew = e.target.closest("[data-renew]");
       const edit = e.target.closest("[data-edit]");
       const del = e.target.closest("[data-del]");
@@ -1921,6 +1922,9 @@
       } else if (aicoach) {
         const m = find(aicoach.dataset.aicoach);
         if (m) openAiCoachModal(m);
+      } else if (aimsg) {
+        const m = find(aimsg.dataset.aimsg);
+        if (m) openAiReminderModal(m);
       } else if (renew) {
         const m = find(renew.dataset.renew);
         if (m) openRenewModal(m);
@@ -1966,7 +1970,8 @@
             `<button class="icon-btn" data-loyalty="${m.id}" title="Loyalty points" aria-label="Loyalty points">${ic.star || ic.trophy}</button>`,
             `<button class="icon-btn" data-badges="${m.id}" title="Badges" aria-label="Badges">${ic.trophy || ic.star}</button>`,
             `<button class="icon-btn" data-waiver="${m.id}" title="PAR-Q waiver" aria-label="PAR-Q waiver">${ic.clipboard}</button>`,
-            `<button class="icon-btn" data-aicoach="${m.id}" title="AI coach plan" aria-label="AI coach plan">${ic.spark}</button>`, 
+            `<button class="icon-btn" data-aicoach="${m.id}" title="AI coach plan" aria-label="AI coach plan">${ic.spark}</button>`,
+            `<button class="icon-btn" data-aimsg="${m.id}" title="AI reminder message" aria-label="AI reminder message">${ic.chat}</button>`, 
             state.caps.manage_members && m.phone
               ? `<a class="icon-btn" target="_blank" rel="noopener" title="Send WhatsApp reminder" aria-label="Send WhatsApp reminder" href="${esc(
                   waLink(
@@ -2736,6 +2741,24 @@
         toast(err.message, "err");
       }
     });
+  }
+
+  async function openAiReminderModal(member) {
+    const modal = openModal({ title: "AI Renewal Message", subtitle: member.name, body: `<div id="aimsg-body" class="empty-mini">Generating message…</div>` });
+    try {
+      const r = await api(`/ai/reminder/${member.id}`, { method: "POST" });
+      const body = $("#aimsg-body", modal);
+      if (body) body.innerHTML = `<div class="card" style="padding:12px;white-space:pre-wrap;font-size:13px">${esc(r.content)}</div>
+        <div class="modal-actions" style="justify-content:flex-start;margin-top:10px">
+          <button class="btn btn-ghost btn-sm" id="aimsg-copy">Copy</button>
+        </div>`;
+      const copyBtn = $("#aimsg-copy", modal);
+      if (copyBtn) copyBtn.addEventListener("click", () => { navigator.clipboard.writeText(r.content); toast("Copied.", "ok"); });
+    } catch (e) {
+      const body = $("#aimsg-body", modal);
+      if (body) body.innerHTML = `<div class="empty-mini">${esc(e.message)}</div>`;
+      toast(e.message, "err");
+    }
   }
 
   async function openRenewModal(member) {
@@ -4870,6 +4893,14 @@
 
       ${advisorHtml}
 
+      <section class="card" id="ai-insights-card">
+        <div class="card-head"><h3 class="card-title">${ic.spark} AI Deep Insights</h3><span class="chip">Powered by AI</span></div>
+        <div id="ai-insights-body" class="empty-mini">Click below to generate AI insights from your live data.</div>
+        <div class="modal-actions" style="justify-content:flex-start;margin-top:10px">
+          <button class="btn btn-primary btn-sm" id="ai-insights-btn">Generate Insights</button>
+        </div>
+      </section>
+
       <section class="card">
         <div class="card-head"><h3 class="card-title">Revenue — Last 12 Months</h3><span class="chip">Payments</span></div>
         ${chartBars(d.monthly, true)}
@@ -4930,6 +4961,21 @@
       </section>
 
       ${auditHtml}`;
+    const aiBtn = $("#ai-insights-btn");
+    if (aiBtn) {
+      aiBtn.addEventListener("click", async () => {
+        const body = $("#ai-insights-body");
+        if (body) body.innerHTML = `<div class="empty-mini">Generating insights…</div>`;
+        try {
+          const r = await api("/ai/insights", { method: "POST" });
+          if (body) body.innerHTML = `<div style="white-space:pre-wrap;font-size:13px">${esc(r.content)}</div>`;
+        } catch (e) {
+          if (body) body.innerHTML = `<div class="empty-mini">${esc(e.message)}</div>`;
+          toast(e.message, "err");
+        }
+      });
+    }
+
     const fbCard = $("#feedback-card");
     if (fbCard) {
       fbCard.addEventListener("click", (e) => {
