@@ -1054,7 +1054,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
       }
     }
     if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
-    const memberCode = `M${String(res.id).padStart(4, "0")}`;
+    const memberCode = `ABF${res.id}`;
     await run("UPDATE members SET member_code = ? WHERE id = ?", [memberCode, res.id]);
     // create a login account for the member: username = member id, password = date of birth (DDMMYYYY)
     let memberUsername = "";
@@ -1062,7 +1062,7 @@ async function handleInner(req: NextRequest): Promise<Response> {
     if (dob) {
       const parts = dob.split("-");
       if (parts.length === 3) {
-        memberUsername = String(res.id);
+        memberUsername = `ABF${res.id}`;
         memberPassword = `${parts[2]}${parts[1]}${parts[0]}`;
         const exists = await one<{ id: number }>("SELECT id FROM users WHERE lower(username) = ?", [memberUsername.toLowerCase()]);
         if (!exists) {

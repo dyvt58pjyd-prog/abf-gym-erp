@@ -825,7 +825,7 @@ async function init() {
       /* column already exists */
     }
   }
-  await run("UPDATE members SET member_code = 'M' || printf('%04d', id) WHERE member_code IS NULL OR member_code = ''");
+  await run("UPDATE members SET member_code = 'ABF' || id WHERE member_code IS NULL OR member_code = '' OR member_code LIKE 'M%' ");
   await seed();
 }
 
