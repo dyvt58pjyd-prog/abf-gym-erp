@@ -97,6 +97,8 @@ async function memberRows(whereSql = "", args: unknown[] = []) {
   const rows = await all<any>(
     `SELECT m.*, p.name AS plan_name, p.price AS plan_price, p.duration_months AS plan_months,
        fg.name AS family_group_name, COALESCE(l.points, 0) AS loyalty_points,
+       (SELECT w.high_risk FROM waivers w WHERE w.member_id = m.id ORDER BY w.id DESC LIMIT 1) AS waiver_high_risk,
+       (SELECT w.risk_flags FROM waivers w WHERE w.member_id = m.id ORDER BY w.id DESC LIMIT 1) AS waiver_risk_flags,
        CASE
          WHEN m.status = 'frozen' AND COALESCE(m.frozen_until, '') <> '' AND m.frozen_until < ?
            THEN (CASE WHEN m.expiry_date < ? THEN 'expired' ELSE 'active' END)
@@ -3185,6 +3187,47 @@ async function handleInner(req: NextRequest): Promise<Response> {
     await run("INSERT OR IGNORE INTO member_badges (member_id, badge_id) VALUES (?, ?)", [mid, badge.id]);
     await audit(user, "badge", `Awarded ${badge.name} to ${member.name}`);
     return json({ ok: true });
+  }
+
+  /* =============================== WAIVERS ============================= */
+  const waiverMatch = path.match(/^\/members\/(\d+)\/waiver$/);
+  if (waiverMatch && method === "GET") {
+    const mid = Number(waiverMatch[1]);
+    const member = await getMember(mid);
+    if (!member) return notFound();
+    if (isMember && member.id !== user.member_id) return forbidden();
+    const row = await one<any>("SELECT * FROM waivers WHERE member_id = ? ORDER BY id DESC LIMIT 1", [mid]);
+    return json(row || null);
+  }
+  if (waiverMatch && method === "POST") {
+    if (!caps.manage_members && !isMember) return forbidden();
+    const mid = Number(waiverMatch[1]);
+    const member = await getMember(mid);
+    if (!member) return notFound();
+    if (isMember && member.id !== user.member_id) return forbidden();
+    const b = await body(req);
+    const answers = b.answers && typeof b.answers === "object" ? b.answers : {};
+    const highRiskKeys = ["heart_condition", "chest_pain_activity", "dizziness_fainting", "bone_joint_problem", "hypertension_meds"];
+    const flags = Object.keys(answers).filter((k) => answers[k] === true);
+    const high_risk = flags.some((f) => highRiskKeys.includes(f)) ? 1 : 0;
+    const signature = b.signature ? String(b.signature) : null;
+    await run("DELETE FROM waivers WHERE member_id = ?", [mid]);
+    await run(
+      "INSERT INTO waivers (member_id, answers, risk_flags, high_risk, signature, signed_by) VALUES (?, ?, ?, ?, ?, ?)",
+      [mid, JSON.stringify(answers), flags.join(","), high_risk, signature, user?.name || "staff"],
+    );
+    await audit(user, "waiver", `PAR-Q signed for ${member.name}${high_risk ? " (HIGH RISK)" : ""}`);
+    return json({ ok: true, high_risk });
+  }
+  if (method === "GET" && path === "/waivers/high-risk") {
+    if (!caps.view_insights && !caps.manage_members) return forbidden();
+    const rows = await all<any>(
+      `SELECT w.*, m.name AS member_name, m.phone AS member_phone, m.plan_name
+       FROM waivers w JOIN members m ON m.id = w.member_id
+       WHERE w.high_risk = 1 AND w.id IN (SELECT MAX(id) FROM waivers GROUP BY member_id)
+       ORDER BY w.signed_at DESC`,
+    );
+    return json(rows);
   }
 
   return notFound();

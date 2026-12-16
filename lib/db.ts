@@ -391,6 +391,16 @@ const SCHEMA = [
     threshold_value INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
+  `CREATE TABLE IF NOT EXISTS waivers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    answers TEXT NOT NULL DEFAULT '{}',
+    risk_flags TEXT NOT NULL DEFAULT '',
+    high_risk INTEGER NOT NULL DEFAULT 0,
+    signature TEXT,
+    signed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    signed_by TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS member_badges (
     member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
     badge_id INTEGER NOT NULL REFERENCES badges(id) ON DELETE CASCADE,

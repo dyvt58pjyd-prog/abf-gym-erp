@@ -1061,7 +1061,7 @@
   }
 
   async function renderDashboard() {
-    const d = await api("/dashboard");
+    const [d, risks] = await Promise.all([api("/dashboard"), api("/waivers/high-risk").catch(() => [])]);
     if (d.scope === "member") return renderMemberDashboard(d);
     const actions = state.caps.manage_members
       ? `<button class="btn btn-primary" id="dash-new-member">${ic.plus} New Member</button>`
@@ -1111,6 +1111,17 @@
           )
           .join("")}</div>`
       : `<div class="empty-mini">No birthdays in the next 14 days. Add a date of birth when you edit a member.</div>`;
+
+    const riskHtml = (risks || []).length
+      ? `<div class="exp-list">${risks.map((r) => `<div class="exp-row">
+          ${avatar(r.member_name)}
+          <div class="exp-info">
+            <div class="exp-name">${esc(r.member_name)}</div>
+            <div class="exp-sub">${esc((r.risk_flags || "").replace(/,/g, ", ")) || "High risk"}${r.member_phone ? " · " + esc(r.member_phone) : ""}</div>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-waiver="${r.member_id}">View</button>
+        </div>`).join("")}</div>`
+      : `<div class="empty-mini">No high-risk members. All PAR-Q waivers are clear.</div>`;
 
     const recent = d.recentPayments.length
       ? `<div class="table-wrap"><table class="table">
@@ -1163,6 +1174,11 @@
           ? `<div class="alert-strip"><span class="pill pill-expiring">Low stock</span> ${d.lowStock} product${d.lowStock === 1 ? "" : "s"} in the store ${d.lowStock === 1 ? "is" : "are"} at 5 units or less. <a class="card-link" href="#/store">Open store</a></div>`
           : ""
       }
+
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">High-Risk Members</h3><span class="chip chip-bad">${(risks || []).length} flagged</span></div>
+        ${riskHtml}
+      </section>
 
       <section class="card">
         <div class="card-head"><h3 class="card-title">Recent Payments</h3><a class="card-link" href="#/payments">View all</a></div>
@@ -1842,6 +1858,7 @@
       const progress = e.target.closest("[data-progress]");
       const loyalty = e.target.closest("[data-loyalty]");
       const badges = e.target.closest("[data-badges]");
+      const waiver = e.target.closest("[data-waiver]");
       const renew = e.target.closest("[data-renew]");
       const edit = e.target.closest("[data-edit]");
       const del = e.target.closest("[data-del]");
@@ -1880,6 +1897,9 @@
       } else if (badges) {
         const m = find(badges.dataset.badges);
         if (m) openBadgesModal(m);
+      } else if (waiver) {
+        const m = find(waiver.dataset.waiver);
+        if (m) openWaiverModal(m);
       } else if (renew) {
         const m = find(renew.dataset.renew);
         if (m) openRenewModal(m);
@@ -1923,7 +1943,8 @@
             `<button class="icon-btn" data-pass="${m.id}" title="QR pass" aria-label="QR pass">${ic.qr}</button>`,
             `<button class="icon-btn" data-progress="${m.id}" title="Body progress" aria-label="Body progress">${ic.activity}</button>`,
             `<button class="icon-btn" data-loyalty="${m.id}" title="Loyalty points" aria-label="Loyalty points">${ic.star || ic.trophy}</button>`,
-            `<button class="icon-btn" data-badges="${m.id}" title="Badges" aria-label="Badges">${ic.trophy || ic.star}</button>`, 
+            `<button class="icon-btn" data-badges="${m.id}" title="Badges" aria-label="Badges">${ic.trophy || ic.star}</button>`,
+            `<button class="icon-btn" data-waiver="${m.id}" title="PAR-Q waiver" aria-label="PAR-Q waiver">${ic.clipboard}</button>`, 
             state.caps.manage_members && m.phone
               ? `<a class="icon-btn" target="_blank" rel="noopener" title="Send WhatsApp reminder" aria-label="Send WhatsApp reminder" href="${esc(
                   waLink(
@@ -1947,7 +1968,7 @@
               : "",
           ].join("");
           return `<tr>
-            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
+            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad" title="${esc(m.waiver_risk_flags || "")}">⚠ High risk</span>` : ""}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
             <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>
             <td class="nowrap">${fmtDate(m.start_date)}</td>
             <td class="nowrap"><div>${fmtDate(m.expiry_date)}</div><div class="cell-sub">${expiryNote(m)}</div>${m.eff_status === "frozen" && m.frozen_until ? `<div class="cell-sub">Frozen until ${fmtDate(m.frozen_until)}</div>` : ""}</td>
@@ -2546,6 +2567,85 @@
         toast(err.message, "err");
       }
     });
+  }
+
+  const PARQ_QUESTIONS = [
+    { key: "heart_condition", label: "Has a doctor ever told you that you have a heart condition and you should only do physical activity recommended by a doctor?" },
+    { key: "chest_pain_activity", label: "Do you feel pain in your chest when you do physical activity?" },
+    { key: "chest_pain_rest", label: "In the past month, have you had chest pain when you were not doing physical activity?" },
+    { key: "dizziness_fainting", label: "Do you lose your balance because of dizziness, or do you ever lose consciousness?" },
+    { key: "bone_joint_problem", label: "Do you have a bone or joint problem (e.g. slip disc, back pain, knee injury) that could be made worse by exercise?" },
+    { key: "hypertension_meds", label: "Are you currently taking prescribed medicines for blood pressure or a heart condition?" },
+    { key: "other_reason", label: "Is there any other reason you should not do physical activity?" },
+  ];
+
+  async function openWaiverModal(member) {
+    let existing = null;
+    try { existing = await api(`/members/${member.id}/waiver`); } catch (e) {}
+    const ans = existing && existing.answers ? (typeof existing.answers === "string" ? JSON.parse(existing.answers) : existing.answers) : {};
+    const qHtml = PARQ_QUESTIONS.map((q) => `
+      <div class="waiver-q">
+        <div class="waiver-q-text">${esc(q.label)}</div>
+        <label class="waiver-yn"><input type="radio" name="w_${q.key}" value="no" ${ans[q.key] === true ? "" : "checked"}> No</label>
+        <label class="waiver-yn"><input type="radio" name="w_${q.key}" value="yes" ${ans[q.key] === true ? "checked" : ""}> Yes</label>
+      </div>
+    `).join("");
+    const body = `
+      <div class="card" style="padding:12px;margin-bottom:12px">
+        <div class="cell-name">${esc(member.name)}</div>
+        <div class="cell-sub">PAR-Q medical readiness. Mark Yes for any item that applies.</div>
+        ${existing ? `<div class="cell-sub">Last signed: ${fmtDate(existing.signed_at)}${Number(existing.high_risk) === 1 ? " · <strong style='color:#ef4444'>High risk</strong>" : ""}</div>` : ""}
+      </div>
+      <div class="waiver-qs">${qHtml}</div>
+      <div style="margin-top:12px">
+        <div class="cell-sub" style="margin-bottom:6px">Digital signature</div>
+        <canvas id="waiverCanvas" width="320" height="120" style="border:1px solid var(--border);border-radius:8px;background:#fff;touch-action:none;width:100%"></canvas>
+        <div style="margin-top:6px;display:flex;gap:8px">
+          <button class="btn btn-ghost btn-sm" id="waiverClear">Clear</button>
+        </div>
+      </div>
+    `;
+    openModal({ title: "PAR-Q Waiver", subtitle: member.name, body, footer: `<button class="btn btn-primary" id="waiverSave">Save Waiver</button>` });
+    setTimeout(() => {
+      const canvas = document.getElementById("waiverCanvas");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      ctx.lineWidth = 2;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = "#111";
+      let drawing = false;
+      let hasInk = false;
+      const pos = (e) => {
+        const r = canvas.getBoundingClientRect();
+        const src = e.touches ? e.touches[0] : e;
+        return { x: (src.clientX - r.left) * (canvas.width / r.width), y: (src.clientY - r.top) * (canvas.height / r.height) };
+      };
+      const start = (e) => { drawing = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); e.preventDefault(); };
+      const move = (e) => { if (!drawing) return; const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); hasInk = true; e.preventDefault(); };
+      const end = () => { drawing = false; };
+      canvas.addEventListener("mousedown", start);
+      canvas.addEventListener("mousemove", move);
+      canvas.addEventListener("mouseup", end);
+      canvas.addEventListener("mouseleave", end);
+      canvas.addEventListener("touchstart", start, { passive: false });
+      canvas.addEventListener("touchmove", move, { passive: false });
+      canvas.addEventListener("touchend", end);
+      document.getElementById("waiverClear").onclick = () => { ctx.clearRect(0, 0, canvas.width, canvas.height); hasInk = false; };
+      document.getElementById("waiverSave").onclick = async () => {
+        const answers = {};
+        for (const q of PARQ_QUESTIONS) {
+          const sel = document.querySelector(`input[name="w_${q.key}"]:checked`);
+          answers[q.key] = sel && sel.value === "yes";
+        }
+        const signature = hasInk ? canvas.toDataURL("image/png") : null;
+        try {
+          const res = await api(`/members/${member.id}/waiver`, { method: "POST", body: { answers, signature } });
+          closeModal();
+          toast(res.high_risk ? "Waiver saved. Member flagged HIGH RISK." : "Waiver saved.", res.high_risk ? "warn" : "ok");
+          renderMembers();
+        } catch (e) { toast(e.message, "err"); }
+      };
+    }, 50);
   }
 
   async function openBadgesModal(member) {
