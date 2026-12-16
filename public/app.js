@@ -1995,7 +1995,7 @@
               : "",
           ].join("");
           return `<tr>
-            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad" title="${esc(m.waiver_risk_flags || "")}">⚠ High risk</span>` : ""}</div><div class="cell-sub">${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
+            <td><div class="member-cell">${avatar(m.name, m.photo)}<div><div class="cell-name">${esc(m.name)}${Number(m.waiver_high_risk) === 1 ? ` <span class="chip chip-bad" title="${esc(m.waiver_risk_flags || "")}">⚠ High risk</span>` : ""}</div><div class="cell-sub">${m.member_code ? `<strong>${esc(m.member_code)}</strong> · ` : ""}${esc(m.phone)}${m.email ? " · " + esc(m.email) : ""}${Number(m.loyalty_points) > 0 ? " · " + Number(m.loyalty_points) + " pts" : ""}</div></div></div></td>
             <td>${m.plan_name ? `<div class="cell-name">${esc(m.plan_name)}</div><div class="cell-sub">${m.plan_months} month${m.plan_months === 1 ? "" : "s"}</div>` : `<span class="muted">—</span>`}${Number(m.balance) > 0 ? `<div class="cell-sub neg">Due ${fmtMoney(m.balance)}</div>` : ""}</td>
             <td class="nowrap">${fmtDate(m.start_date)}</td>
             <td class="nowrap"><div>${fmtDate(m.expiry_date)}</div><div class="cell-sub">${expiryNote(m)}</div>${m.eff_status === "frozen" && m.frozen_until ? `<div class="cell-sub">Frozen until ${fmtDate(m.frozen_until)}</div>` : ""}</td>

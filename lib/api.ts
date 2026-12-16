@@ -1049,6 +1049,8 @@ async function handleInner(req: NextRequest): Promise<Response> {
       }
     }
     if (coupon.coupon) await run("UPDATE coupons SET used_count = used_count + 1 WHERE id = ?", [coupon.coupon.id]);
+    const memberCode = `M${String(res.id).padStart(4, "0")}`;
+    await run("UPDATE members SET member_code = ? WHERE id = ?", [memberCode, res.id]);
     // send welcome letter + receipt by email
     const g = await getGymInfo();
     const welcomeRows = rowsHtml([

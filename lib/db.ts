@@ -123,6 +123,7 @@ const SCHEMA = [
   )`,
   `CREATE TABLE IF NOT EXISTS members (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_code TEXT UNIQUE,
     name TEXT NOT NULL,
     phone TEXT NOT NULL,
     email TEXT DEFAULT '',
@@ -431,6 +432,7 @@ const MIGRATIONS = [
   `ALTER TABLE members ADD COLUMN height_cm REAL`,
   `ALTER TABLE members ADD COLUMN dob TEXT DEFAULT ''`,
   `ALTER TABLE members ADD COLUMN frozen_until TEXT DEFAULT ''`,
+  `ALTER TABLE members ADD COLUMN member_code TEXT`,
 ];
 
 /* ------------------------------- seed ------------------------------- */
@@ -810,6 +812,7 @@ async function init() {
       /* column already exists */
     }
   }
+  await run("UPDATE members SET member_code = 'M' || printf('%04d', id) WHERE member_code IS NULL OR member_code = ''");
   await seed();
 }
 
