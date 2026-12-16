@@ -542,6 +542,20 @@
   const isMember = () => state.me && state.me.role === "member";
   const allowedNav = () => NAV.filter((n) => state.me && n.roles.includes(state.me.role));
 
+  /* Simple tiles for the dashboard: one click opens the page. */
+  const MEMBER_TILES = {
+    members: { title: "My QR Pass", sub: "Show your entry code", icon: ic.qr },
+    coaching: { title: "My Plans", sub: "Workout and diet", icon: ic.clipboard },
+    training: { title: "Classes & PT", sub: "Book a class or session", icon: ic.dumbbell },
+    challenges: { title: "Challenges", sub: "Join and log progress", icon: ic.trophy },
+    store: { title: "Store", sub: "Request products", icon: ic.cart },
+    payments: { title: "My Payments", sub: "Receipts and history", icon: ic.card },
+  };
+  const tileLink = (href, icon, title, sub) =>
+    `<a class="dash-tile" href="${href}"><span class="tile-icon">${icon}</span><span class="tile-text"><strong>${esc(title)}</strong><small>${esc(sub)}</small></span></a>`;
+  const tileButton = (action, icon, title, sub) =>
+    `<button type="button" class="dash-tile" data-tile-action="${action}"><span class="tile-icon">${icon}</span><span class="tile-text"><strong>${esc(title)}</strong><small>${esc(sub)}</small></span></button>`;
+
   function mountShell() {
     $("#root").innerHTML = `
       <div class="app">
@@ -728,6 +742,19 @@
       : "";
     setTopbar("Dashboard", longDate(), actions);
 
+    const navIds = allowedNav().map((n) => n.id);
+    const tiles = [];
+    if (state.caps.manage_members) tiles.push(tileButton("new-member", ic.plus, "New Member", "Add a member"));
+    if (navIds.includes("members")) tiles.push(tileLink("#/members", ic.users, "Members", "Find, renew, edit"));
+    if (navIds.includes("payments") && state.caps.manage_payments) tiles.push(tileLink("#/payments", ic.card, "Payments", "Record and receipts"));
+    if (navIds.includes("attendance") && state.caps.manage_attendance) tiles.push(tileLink("#/attendance", ic.calendarCheck, "Check-In", "Manual or QR"));
+    if (state.caps.manage_members) tiles.push(tileButton("wa-reminders", ic.chat, "WhatsApp Reminders", "Members due to renew"));
+    if (navIds.includes("leads") && state.caps.manage_members) tiles.push(tileLink("#/leads", ic.target, "Leads", "Enquiries and follow-up"));
+    if (navIds.includes("training")) tiles.push(tileLink("#/training", ic.dumbbell, "Training", "Classes and equipment"));
+    if (navIds.includes("store")) tiles.push(tileLink("#/store", ic.cart, "Store", "Products and orders"));
+    if (navIds.includes("insights")) tiles.push(tileLink("#/insights", ic.chart, "Insights", "Reports and advisor"));
+    if (navIds.includes("settings")) tiles.push(tileLink("#/settings", ic.settings, "Settings", "Gym, staff, email"));
+
     const expiring = d.expiringSoon.length
       ? d.expiringSoon
           .map(
@@ -784,6 +811,11 @@
         ${statCard("Expiring Soon", d.expiringSoon.length, ic.calendar, `Memberships ending in <strong>7 days</strong>`)}
       </section>
 
+      <section class="card" id="dash-tiles">
+        <div class="card-head"><h3 class="card-title">Quick Actions</h3><span class="chip">One click to open</span></div>
+        <div class="tile-grid">${tiles.join("")}</div>
+      </section>
+
       <section class="grid-2">
         <div class="card">
           <div class="card-head"><h3 class="card-title">Revenue — Last 6 Months</h3><span class="chip">Payments</span></div>
@@ -815,6 +847,14 @@
 
     const newBtn = $("#dash-new-member");
     if (newBtn) newBtn.addEventListener("click", () => openMemberModal());
+    const tilesEl = $("#dash-tiles");
+    if (tilesEl)
+      tilesEl.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-tile-action]");
+        if (!btn) return;
+        if (btn.dataset.tileAction === "new-member") openMemberModal();
+        else if (btn.dataset.tileAction === "wa-reminders") openWhatsAppDueModal();
+      });
     $("#expiring-list").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-renew]");
       if (!btn) return;
@@ -854,12 +894,13 @@
         ${statCard("Total Paid", fmtMoney(d.totalPaid), ic.money, `Visits this month: ${d.visitsThisMonth}`)}
         ${statCard("My Plans", `${d.workouts + d.diets}`, ic.clipboard, `${d.workouts} workout · ${d.diets} diet`)}
       </section>
-      <div class="quick-row">
-        <a class="btn btn-primary" href="#/members">${ic.qr} My QR Pass</a>
-        <a class="btn btn-ghost" href="#/coaching">${ic.clipboard} My Plans</a>
-        <a class="btn btn-ghost" href="#/challenges">${ic.trophy} Challenges</a>
-        <a class="btn btn-ghost" href="#/payments">${ic.card} My Payments</a>
-      </div>
+      <section class="card">
+        <div class="card-head"><h3 class="card-title">Quick Actions</h3><span class="chip">One click to open</span></div>
+        <div class="tile-grid">${allowedNav()
+          .filter((n) => MEMBER_TILES[n.id])
+          .map((n) => tileLink(`#/${n.id}`, MEMBER_TILES[n.id].icon, MEMBER_TILES[n.id].title, MEMBER_TILES[n.id].sub))
+          .join("")}</div>
+      </section>
       ${
         d.balance > 0
           ? `<div class="alert-strip"><span class="pill pill-expired">Pending due</span> You have a pending balance of <strong>${fmtMoney(d.balance)}</strong>. Please pay at the front desk.</div>`
